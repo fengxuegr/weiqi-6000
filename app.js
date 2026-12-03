@@ -483,15 +483,19 @@ function load(){
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
 function today(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 /** 今日状态：fo/fa = 今日首答答对数 / 首答总题数（只在这题第一次作答时计一次） */
-function freshToday(){ return { d: today(), n: 0, sec: 0, fo: 0, fa: 0 }; }
+function freshToday(){ return { d: today(), n: 0, sec: 0, rs: 0, rn: 0, fo: 0, fa: 0 }; }
 function dateKey(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 /** 每答对一题记一次：同时更新今日计数和活跃地图的按日历史 */
 function markDone(){
   if(importUndo) clearUndoImport();          // 一旦产生新题，导入撤销即失效（D-02）
   if(S.today.d !== today()) S.today = freshToday();
-  S.today.n++;
+  /* 错题重练不占正题额度：题数与时长都单独记账（rn / rs），
+     today.n / today.sec 只反映正题——环形进度、「还差几题」、倒计时额度都只认正题。
+     活跃地图仍按「当天一共练了多少」合并两本账，只做了重练的一天不会显示成空白。 */
+  if(customMode) S.today.rn = (S.today.rn || 0) + 1;
+  else S.today.n++;
   if(!S.history) S.history = {};
-  S.history[today()] = S.today.n;
+  S.history[today()] = (S.today.n || 0) + (S.today.rn || 0);
 }
 function lvSt(i){
   if(!S.st[i]) S.st[i] = {pass:1, done:{}};
@@ -660,9 +664,11 @@ function renderHome(){
   fg.setAttribute("stroke-dasharray", (C*ringPct/100).toFixed(1) + " " + C.toFixed(1));
   document.getElementById("ringpct").textContent = ringBig;
   document.getElementById("ringsub").textContent = ringSub;
+  const todayRn = S.today.rn || 0;
   document.getElementById("ptoday").textContent =
       (todaySec < 60 ? todaySec + " 秒" : Math.round(todaySec/60) + " 分") +
-      " · " + S.today.n + " 题";
+      " · " + S.today.n + " 题" +
+      (todayRn ? " · 重练 " + todayRn + " 题" : "");
   document.getElementById("ptarget").textContent = targetLine();
 
   document.getElementById("ppass").textContent = st.pass;
@@ -1676,7 +1682,13 @@ function validSess(){
 
 function endSession(){
   if(S.today.d !== today()) S.today = freshToday();
-  if(sessSec > 0){ S.today.sec = (S.today.sec || 0) + sessSec; sessSec = 0; }
+  if(sessSec > 0){
+    /* 错题重练的时长不进 today.sec：那份额度只留给正题，
+       否则重练 3 分钟就等于把当天的正题时间削掉 3 分钟。单记在 rs 里给首页展示。 */
+    if(customMode) S.today.rs = (S.today.rs || 0) + sessSec;
+    else S.today.sec = (S.today.sec || 0) + sessSec;
+    sessSec = 0;
+  }
   secCarry = 0;
   save();
 }
@@ -1861,6 +1873,7 @@ document.getElementById("quit").onclick = ()=>{
   // 光藏起 #play 不够：暂停态、时间到态、冷却定时器、禁用的错因区都会留到下一局，
   // 尤其 setTypesDisabled(true) 之后只有「继续」会解禁，走返回就会让错因按钮一直点不动。
   paused = false; hiddenPause = false; timeUp = false;
+  customMode = false;               // 重练中途退出，模式标记要收干净，下次进来就是正题
   wrongThisQ = 0;
   resetCool();
   setTypesDisabled(false);
@@ -2297,8 +2310,11 @@ document.getElementById("addTime").onclick = addFiveMinutes;
 /* 重置今天：清掉今日计时与题数，已完成到第几轮不受影响 */
 document.getElementById("resetToday").onclick = ()=>{
   const sec = (S.today && S.today.sec) || 0, n = (S.today && S.today.n) || 0;
-  if(!sec && !n){ alert("今天还没有记录，不用重置"); return; }
-  if(!confirm("把今天的 " + Math.round(sec/60) + " 分钟、 " + n + " 题清零？\n（活跃地图里今天那格也会清空；做到第几轮不受影响）")) return;
+  const rs  = (S.today && S.today.rs)  || 0, rn = (S.today && S.today.rn) || 0;
+  if(!sec && !n && !rs && !rn){ alert("今天还没有记录，不用重置"); return; }
+  if(!confirm("把今天的 " + Math.round(sec/60) + " 分钟、 " + n + " 题清零？" +
+              (rs >= 60 ? "\n（今天的错题重练 " + Math.round(rs/60) + " 分钟也一并清掉）" : "") +
+              "\n（活跃地图里今天那格也会清空；做到第几轮不受影响）")) return;
   S.today = freshToday();
   if(S.history) delete S.history[today()];
   S.sess = null;
