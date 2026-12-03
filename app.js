@@ -1890,6 +1890,21 @@ function nextQ(){
     // 还会把它拉进待重做队列（curIdx 仍停在最后一题）。
     document.getElementById("types").classList.add("hide");
     document.getElementById("nextAfterWrong").classList.add("hide");
+    /* 错题重练收尾：这不是「做完一轮正题」。
+       重练是从首页「错题集」进的，队列只是本档的错题号，刷完只代表错题过了一遍；
+       若照下面正题的逻辑给出「进入第 N+1 轮」，一点就 st.pass++ 且 st.done 清空，
+       没做完的那一轮会被直接跳过（吴总 12-03 踩到：第 1 轮只做到 65 题，
+       重练完错题就跳进了第 2 轮，65 题的记录也一起没了）。 */
+    if(customMode){
+      customMode = false;
+      const nrB = document.getElementById("nextRound");
+      if(nrB) nrB.classList.add("hide");
+      const leftW = wrongOf(S.lv).length;
+      document.getElementById("fb").className = "fb ok";
+      document.getElementById("fb").textContent = "错题重练做完啦 · 点右上「返回」接着做正题";
+      flashBoard("重练完成", leftW ? "还剩 " + leftW + " 道没掌握，可再重练一次" : "错题已全部掌握", "ok");
+      return;
+    }
     document.getElementById("fb").textContent = "本轮做完啦 · 可以进入下一轮，也可以返回看进度";
     document.getElementById("fb").className="fb ok";
     // 这一轮做完了：直接给「进入下一轮」的入口，不用先退回首页再点开始
