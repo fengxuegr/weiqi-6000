@@ -531,6 +531,15 @@ function planList(i){
   const idx = []; for(let k=0;k<g;k++) idx.push(k);
   return idx;
 }
+/** 本轮是否真的全部做完。
+ *  判据只能用「本轮还有没有未做的题」，**不能拿队列空代替**：
+ *  固定题数模式下队列只是今天这一批（start 里 all.slice(0, dailyCount)），
+ *  错题重练的队列更是本档的错题号，两种都不代表一轮走完。
+ *  所有「进入下一轮」的入口都走这里，避免各处口径再分叉。 */
+function roundAllDone(i){
+  const st = lvSt(i);
+  return planList(i).every(k => st.done[k]);
+}
 
 /* ---------- 首页 ---------- */
 /** 今日剩余行：分母（目标题数/目标时长）已由环形副标给出，这里只写还差多少，不重复报目标 */
@@ -882,12 +891,16 @@ document.getElementById("sfxVol").onchange = ()=>{ save(); SFX.stone(); };
 document.getElementById("nextRound").onclick = ()=>{
   const st = lvSt(S.lv);
   if(st.pass >= 10) return;
+  // 别只信按钮的显示状态：DOM 上可能留着上一次的按钮，点下去就是 pass++ + done 清空。
+  // 自己再确认一遍本轮真的做完了（与首页那颗按钮同口径）。
+  if(!roundAllDone(S.lv)) return;
   st.pass++; st.done = {}; clearSess(); save();
   document.getElementById("start").click();   // 复用 start：重建队列、重置计数、按今日剩余额度计时
 };
 document.getElementById("nextpass").onclick = ()=>{
   const st = lvSt(S.lv);
   if(st.pass >= 10){ alert("这一级 10 轮已走完，本级毕业 🎉"); return; }
+  if(!roundAllDone(S.lv)) return;             // 同上：本轮没做完就不许推进
   // 本轮已经全部做完，进下一轮不会丢任何东西，直接推进，不再弹确认框
   st.pass++; st.done = {}; clearSess(); save(); renderHome();
 };
@@ -1731,8 +1744,9 @@ function addFiveMinutes(){
   startSecClock(0);
   startCountdown(5 * 60 * 1000);
   document.getElementById("fb").className = "fb";
-  if(queue.length) nextQ();
-  else { document.getElementById("fb").textContent = "这一轮已经没有要做的题了"; }
+  // 队列空也交给 nextQ 统一收尾：那里会判定「本轮真做完 → 给进入下一轮」或
+  // 「本轮还剩 N 题 → 只报这批做完」，不必在这里另写一套文案。
+  nextQ();
 }
 
 function startCountdown(ms){
@@ -1905,10 +1919,23 @@ function nextQ(){
       flashBoard("重练完成", leftW ? "还剩 " + leftW + " 道没掌握，可再重练一次" : "错题已全部掌握", "ok");
       return;
     }
+    const stDone = lvSt(S.lv);
+    /* 队列空 ≠ 本轮做完。固定题数模式下队列只是「今天这一批」（start 里
+       all.slice(0, dailyCount)），本轮可能还剩几十题；这时若无条件给「进入下一轮」，
+       一点就 st.pass++ 且 st.done 清空，剩下的题被跳过、已完成的记录也没了。
+       首页那颗「进入第 N 轮」用的是 done 判定（planList 全做完），这里必须与它同口径。 */
+    const restRound = planList(S.lv).filter(k => !stDone.done[k]).length;
+    if(!roundAllDone(S.lv)){
+      const nrR = document.getElementById("nextRound");
+      if(nrR) nrR.classList.add("hide");
+      document.getElementById("fb").className = "fb ok";
+      document.getElementById("fb").textContent = "今天这批做完了 · 本轮还剩 " + restRound + " 题";
+      flashBoard("这批做完了", "本轮还剩 " + restRound + " 题，下次接着做", "ok");
+      return;
+    }
     document.getElementById("fb").textContent = "本轮做完啦 · 可以进入下一轮，也可以返回看进度";
     document.getElementById("fb").className="fb ok";
-    // 这一轮做完了：直接给「进入下一轮」的入口，不用先退回首页再点开始
-    const stDone = lvSt(S.lv);
+    // 这一轮真的做完了：直接给「进入下一轮」的入口，不用先退回首页再点开始
     const nrBtn = document.getElementById("nextRound");
     if(nrBtn){
       if(stDone.pass >= 10){
