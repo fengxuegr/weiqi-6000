@@ -143,6 +143,8 @@
         <div class="row"><label for="mLevel">级别</label><span><select id="mLevel"></select></span></div>
         <div class="row"><label for="mPass">第几轮</label><span><input id="mPass" type="number" min="1" max="10" step="1" value="1"></span></div>
         <div class="row"><label for="mDone">已做到第几题</label><span><input id="mDone" type="number" min="0" max="1000" step="1" value="0"></span></div>
+        <label class="chk"><input type="checkbox" id="mClearFirst"> 连本级首答统计一起清空</label>
+        <div class="hint">首答正确率记的是「每道题<b>第一次</b>见到时对不对」，重刷不会覆盖它——所以改进度不会动它。要把这一档当成全新的重新开始，才勾上面那项。</div>
         <button class="btn ghost" id="mApply">应用（覆盖该档的完成记录）</button>
         <div class="hint" id="mWarn">注意：只填「已做到第几题」时，前面那些题都会算作已完成</div>
         <div class="hint" id="mHint"></div>
@@ -209,7 +211,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">52aec9feca74</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">9f82bf2fd61e</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->

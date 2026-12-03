@@ -1250,15 +1250,24 @@ document.getElementById("mApply").onclick = ()=>{
   const cap = goalOf(lv, pass);
   let k = Math.round(+document.getElementById("mDone").value || 0);
   k = Math.max(0, Math.min(cap, k));
-  if(!confirm("把「" + pname(PID) + "」的 " + DATA[lv].lb + " 设为：第 " + pass + " 轮、第 1–" + k + " 题已完成。\n该档现有的完成记录会被覆盖，确定吗？")) return;
+  /* 首答统计默认不动。它记的是「每道题历史上第一次见到时对不对」，是能力数据、
+     不是进度数据：改进度（比如把被误推的轮次改回来）不该连它一起抹掉。
+     真要「把这一档当全新的重刷」才勾——清掉后重做会重新记一遍首答。 */
+  const clearFirst = !!document.getElementById("mClearFirst").checked;
+  if(!confirm("把「" + pname(PID) + "」的 " + DATA[lv].lb + " 设为：第 " + pass + " 轮、第 1–" + k + " 题已完成。\n" +
+              "该档现有的完成记录会被覆盖" +
+              (clearFirst ? "，本级首答统计也会清零（不可撤销）。" : "；首答统计保留不动。") +
+              "\n确定吗？")) return;
   S.lv = lv;
   const st = lvSt(lv);
   st.pass = pass;
   st.done = {};
   for(let i=0;i<k;i++) st.done[i] = 1;
+  if(clearFirst) S.q[lv] = {};
   S.sess = null;                 // 旧会话快照作废
   save(); renderHome();
-  document.getElementById("mHint").textContent = "已设为：" + DATA[lv].lb + " · 第 " + pass + " 轮 · 已完成 " + k + " 题";
+  document.getElementById("mHint").textContent = "已设为：" + DATA[lv].lb + " · 第 " + pass + " 轮 · 已完成 " + k + " 题" +
+      (clearFirst ? " · 首答统计已清零" : "");
 };
 
 /** 统一的导入入口：进度码字符串 → 校验 → 确认 → 落地 */
