@@ -593,7 +593,8 @@ button.topicRow{cursor:pointer}
 .cal .cell.available,.legend i.available{background:#ffdfc4;color:#8c3600;box-shadow:inset 0 0 0 1px #e78438}
 .cal .cell.makeup,.legend i.makeup{background:#fff3b9;color:#694e00;box-shadow:inset 0 0 0 1px #d6b135}
 .cal.rolling .cell{height:30px}
-.cal.rolling .cell.makeup span:after{content:"补";margin-left:1px}
+.cal.rolling .cell.makeup em{display:block;font-size:11px;margin:0}
+.cal.rolling .cell.makeup span{font-size:11px}
 #makeupHint:empty{display:none}
 #makeupStatus,#makeupHint,#makeupToday{color:var(--brand)}
 #makeupDialog,#reviewDialog{border:1px solid var(--line);border-radius:var(--r-md);

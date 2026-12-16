@@ -962,6 +962,20 @@ function makeupWork(){
   }
   return totals;
 }
+// 日历按补卡归属日显示。只挪已完成任务的本次记录，实际日志、未达标和冲突记录不变。
+function calendarCounts(work){
+  const hist={...S.history};
+  for(const [day,row] of Object.entries(work)) hist[day]=(+hist[day] || 0)+row.n;
+  for(const day of makeupDays()){
+    const task=makeupTask(day);
+    if(!task?.finished) continue;
+    for(const [date,row] of Object.entries(task.log)){
+      hist[date]-=row.n;
+      hist[day]=(+hist[day] || 0)+row.n;
+    }
+  }
+  return hist;
+}
 function duration(ms){
   const s=Math.floor(ms/1000);
   return Math.floor(s/60) + "分" + String(s%60).padStart(2,"0") + "秒";
@@ -993,6 +1007,12 @@ function openMakeup(day){
   const actual="当天常规练习及重练 " + (S.history[day] || 0) + " 题" +
     (work ? "\n当天另做补练 " + work.n + " 题 · " + duration(work.ms) : "");
   if(reason){
+    if(task?.finished && makeupDays().includes(day)){
+      const {n,ms}=makeupTotal(task);
+      const lines=Object.entries(task.log).sort().filter(([,row])=>row.n || row.ms)
+        .map(([date,row])=>date+"　"+row.n+" 题 · "+duration(row.ms));
+      return makeupMessage(day+" · 已补卡","补练合计 "+n+" 题 · "+duration(ms)+"\n\n实际练习日期\n"+lines.join("\n"));
+    }
     let info=actual + "\n" + reason;
     if(task){
       const {n,ms}=makeupTotal(task);
@@ -1067,38 +1087,41 @@ function calCell(key, label, hist, tk){
   const onlyMakeup=n>0 && !(S.history[key]>0);
   const state=made ? "已补" : available ? (pending ? "续练" : "可补") : onlyMakeup ? "仅补练" : "";
   const cls=made ? "makeup" : available ? "available" : "lv" + heatLevel(onlyMakeup ? 0 : n) + (key===tk ? " cur" : "");
+  const detail=made && n ? n : state || n;
   const title=key + " · " + n + " 题" + (state ? " · " + state : "");
   return '<button type="button" class="cell ' + cls + '" data-day="' + key + '" title="' + title +
-         '" aria-label="' + title + '"><span>' + label + '</span>' +
-         (state || n ? '<em>' + (state || n) + '</em>' : '') + '</button>';
+         '" aria-label="' + title + '"><span>' + label + (made && n ? '补' : '') + '</span>' +
+         (detail ? '<em>' + detail + '</em>' : '') + '</button>';
 }
 /** 近 12 周：以「今天所在周的周一」往前 11 周为起点，共 84 格，行=周、列=星期 */
 function renderRolling(hist, tk){
   const end = new Date(); end.setHours(0,0,0,0);
   const back = (end.getDay()+6)%7 + (MAP_WEEKS-1)*7;
   const start = new Date(end); start.setDate(end.getDate() - back);
-  let html = "", q = 0, d = 0;
+  let html = "", q = 0, d = 0, hasMakeup = false;
   for(let i=0;i<MAP_WEEKS*7;i++){
     const day = new Date(start); day.setDate(start.getDate() + i);
     const key = dateKey(day);
     if(key <= tk){ const n = +(hist[key] || 0); q += n; if(n > 0) d++; }
+    if(makeupDays().includes(key)) hasMakeup=true;
     html += calCell(key, day.getDate(), hist, tk);
   }
-  return {html:html, q:q, d:d};
+  return {html, q, d, hasMakeup};
 }
 /** 本月：保留自然月口径，仅补未来日标记 */
 function renderMonth(hist, tk){
   const now = new Date(), y = now.getFullYear(), m = now.getMonth();
   const lead = (new Date(y,m,1).getDay()+6)%7;
   const days = new Date(y,m+1,0).getDate();
-  let html = "", q = 0, d = 0;
+  let html = "", q = 0, d = 0, hasMakeup = false;
   for(let i=0;i<lead;i++) html += '<div class="cell empty"></div>';
   for(let i=1;i<=days;i++){
     const key = y + "-" + String(m+1).padStart(2,"0") + "-" + String(i).padStart(2,"0");
     if(key <= tk){ const n = +(hist[key] || 0); q += n; if(n > 0) d++; }
+    if(makeupDays().includes(key)) hasMakeup=true;
     html += calCell(key, i, hist, tk);
   }
-  return {html:html, q:q, d:d};
+  return {html, q, d, hasMakeup};
 }
 /** 近 12 周每日明细：折叠表，完整 YYYY-MM-DD，触屏可读（A-08） */
 function renderCalDetail(hist, tk){
@@ -1117,8 +1140,7 @@ function renderCalDetail(hist, tk){
 }
 function renderCalendar(){
   const tk=today(), first=shiftDay(tk,-7), work=makeupWork();
-  const hist={...S.history};
-  for(const [day,row] of Object.entries(work)) hist[day]=(+hist[day] || 0)+row.n;
+  const hist=calendarCounts(work);
   const extra=document.getElementById("makeupToday");
   extra.classList.toggle("hide", !work[tk] || !(work[tk].ms || work[tk].n));
   extra.textContent=work[tk] ? "今日另补练 " + duration(work[tk].ms) + " · " + work[tk].n + " 题" : "";
@@ -1142,9 +1164,10 @@ function renderCalendar(){
   renderCalDetail(hist, tk);
   document.getElementById("statLabel").textContent = rolling ? "近 12 周累计" : "本月累计";
   document.getElementById("calHint").textContent = rolling
-    ? "每行一周，共 12 周；虚线格是还没到的日子，不计入累计。题数按实际练习日期统计，含补练"
-    : "虚线格是还没到的日子，不计入累计；题数含当天补练，切「近 12 周」可跨月补卡";
-  document.getElementById("monthstat").textContent = r.q + " 题 · " + r.d + " 天有做题";
+    ? "每行一周，共 12 周；虚线格是还没到的日子，不计入累计。补卡成功后，题数计入漏打日期"
+    : "虚线格是还没到的日子，不计入累计；补卡成功后，题数计入漏打日期。切「近 12 周」可跨月补卡";
+  document.getElementById("monthstat").textContent = r.q + " 题 · " + r.d +
+      (r.hasMakeup ? " 天有记录" : " 天有做题");
   document.getElementById("streak").textContent = "连续 " + calcStreak() + " 天";
   document.getElementById("vRolling").classList.toggle("on", rolling);
   document.getElementById("vMonth").classList.toggle("on", !rolling);
