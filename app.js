@@ -1087,7 +1087,7 @@ function calCell(key, label, hist, tk){
   const onlyMakeup=n>0 && !(S.history[key]>0);
   const state=made ? "已补" : available ? (pending ? "续练" : "可补") : onlyMakeup ? "仅补练" : "";
   const cls=made ? "makeup" : available ? "available" : "lv" + heatLevel(onlyMakeup ? 0 : n) + (key===tk ? " cur" : "");
-  const detail=made ? (n ? n+"题" : "")+"<small>（补）</small>" : state || n;
+  const detail=made ? (n || "")+"<small>（补）</small>" : state || n;
   const title=key + " · " + n + " 题" + (state ? " · " + state : "");
   return '<button type="button" class="cell ' + cls + '" data-day="' + key + '" title="' + title +
          '" aria-label="' + title + '"><span>' + label + '</span>' +
