@@ -54,6 +54,7 @@
         <div class="row"><span id="ptoday">今天 0 题</span>
           <span><button class="resetBtn" id="resetToday">重置今天</button></span></div>
         <div class="hint" id="ptarget">5–15 均可</div>
+        <div id="makeupToday" class="hint hide"></div>
         <div class="row"><span>今日首答正确率</span><span id="ptodayfirst">—</span></div>
         <div class="row"><span>本级首答正确率</span><span id="pfirst">—</span></div>
       </div>
@@ -76,11 +77,14 @@
     <h2>4 活跃地图</h2>
     <div class="row"><span>看多久</span>
       <span class="seg"><button id="vRolling">近 12 周</button><button id="vMonth" class="on">本月</button></span></div>
-    <div class="row"><span>连续做题 · 跨月滚动</span><span id="streak">连续 0 天</span></div>
+    <div class="row"><span>连续打卡 · 含补卡</span><span id="streak">连续 0 天</span></div>
+    <div class="row"><span>补卡训练</span><b id="makeupStatus" aria-live="polite"></b></div>
+    <div class="hint" id="makeupHint"></div>
+    <div class="hint">点橙色日期补练过去 7 天，每月 4 次，每天最多完成 1 次。开始即扣漏打月份 1 次，续练不再扣，过期不退。</div>
     <div class="calhead"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
     <div class="cal" id="cal"></div>
     <div class="legend">
-      <span>未做</span><i class="lv0"></i><span>1–50</span><i class="lv1"></i><span>51–100</span><i class="lv2"></i><span>101–150</span><i class="lv3"></i><span>151–200</span><i class="lv4"></i><span>200+</span><i class="lv6"></i>
+      <i class="available"></i><span>可补</span><i class="makeup"></i><span>已补</span><i class="lv0"></i><span>未做</span><span>1–50</span><i class="lv1"></i><span>51–100</span><i class="lv2"></i><span>101–150</span><i class="lv3"></i><span>151–200</span><i class="lv4"></i><span>200+</span><i class="lv6"></i>
     </div>
     <div class="hint" id="calHint">虚线格是还没到的日子，不计入累计；切「近 12 周」可看跨月连续记录</div>
     <details class="fold" id="calDetailFold">
@@ -103,6 +107,7 @@
         <button class="chip" data-min="5">5</button><button class="chip" data-min="10">10</button>
         <button class="chip" data-min="15">15</button><button class="chip" data-min="20">20</button></span></div>
     <div class="hint">老师建议每天 5–15 分钟。时长按「天」累计：今天做掉一部分再进来，只会接着给剩下的额度</div>
+    <div class="hint">连续 2 分钟没有落子、看答案或手动翻题，训练会自动暂停。点「继续」接着练。</div>
     <div class="row"><span>答对后自动下一题</span>
       <button class="chip on" id="autoBtn">开</button></div>
     <div class="hint">多步题会多停留一会儿，看清整块棋形再走</div>
@@ -130,9 +135,9 @@
         </div>
         <canvas id="scanCanvas" class="hide"></canvas>
         <label class="chk"><input type="checkbox" id="withWrong" checked> 连错题记录一起搬（码会稍长一点）</label>
-        <label class="chk"><input type="checkbox" id="withMap" checked> 连活跃地图一起搬（最近 180 天，码会明显变长）</label>
+        <label class="chk"><input type="checkbox" id="withMap" checked> 带上完整活跃地图（最近 180 天）</label>
         <div class="hint">从桌面图标打开若相机/相册无反应，可改用 Chrome 打开同一网址操作</div>
-        <div class="hint" id="codeSpec">默认会带上档案名、今天已练时间、轮数、做过哪些题、待重做题、错题记录与最近 180 天活跃地图；不含首答记录。取消勾选可缩短二维码。新设备扫码后会沿用同一个档案名，并接着今天的 5–15 分钟往下练</div>
+        <div class="hint" id="codeSpec">默认会带上档案名、今天已练时间、轮数、做过哪些题、待重做题、错题记录与最近 180 天活跃地图；不含首答记录。取消勾选可缩短二维码。补卡额度、补练进度和过去 7 天的打卡记录始终保留。新设备扫码后会沿用同一个档案名，并接着今天的 5–15 分钟往下练</div>
         <div class="hint" id="codeHint"></div>
       </div>
     </details>
@@ -183,6 +188,14 @@
   </div>
 </div>
 
+<dialog id="makeupDialog" aria-labelledby="makeupTitle" aria-describedby="makeupInfo">
+  <h2 id="makeupTitle"></h2>
+  <div id="makeupInfo"></div>
+  <div class="makeupActions">
+    <button class="btn ghost" id="makeupCancel">取消</button>
+    <button class="btn" id="makeupGo">开始补练</button>
+  </div>
+</dialog>
 <div id="play" class="hide">
   <div class="top">
     <span id="phead">—</span>
@@ -191,7 +204,7 @@
     <button class="btn ghost" style="width:auto;padding:10px 20px;margin:0;font-size:15px;font-weight:600" id="quit">返回</button>
   </div>
   <div class="wd"><svg id="svg" viewBox="0 0 400 400"></svg>
-    <div class="pauseMask hide" id="pauseMask"><b>已暂停</b><span>点右上「继续」回到题上</span></div>
+    <div class="pauseMask hide" id="pauseMask" role="status"><b id="pauseTitle">已暂停</b><span>点右上「继续」回到题上</span></div>
     <div class="endMask" id="endMask" aria-live="polite">
       <b id="endMaskMain">时间到</b><span id="endMaskSub">做完手上这题就收工</span>
     </div>
@@ -211,7 +224,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">9f82bf2fd61e</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">eb1e126d624b</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->

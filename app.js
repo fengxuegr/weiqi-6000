@@ -37,11 +37,12 @@ function curPid(){
 
 let PID = curPid();
 let KEY = keyOf(PID);
+let diskSnapshot = null, stalePage = false;
 let S = load();
 
 function switchProfile(id){
   if(id === PID) return;
-  save();
+  if(!save()) return;
   PID = id; localStorage.setItem(CKEY, id); KEY = keyOf(id);
   S = load(); renderHome();
 }
@@ -446,19 +447,23 @@ function clampCount(v){
   return Number.isFinite(n) ? Math.max(5, Math.min(2000, n)) : DAILY;
 }
 function fresh(){
-  return {v:3, lv:0, mode:"strict", dailyMode:"time", dailyCount:DAILY, dailyMin:10,
+  return {v:3, checkinVersion:1, created:today(), lv:0, mode:"strict", dailyMode:"time", dailyCount:DAILY, dailyMin:10,
           st:{}, wrong:{}, retry:{}, q:{}, sfx:{on:true, vol:0.45}, autoNext:true,
           today:{d:"", n:0, sec:0}, history:{}};
 }
 function load(){
   try{
-    const o = JSON.parse(localStorage.getItem(KEY));
+    diskSnapshot = localStorage.getItem(KEY);
+    const o = JSON.parse(diskSnapshot);
     if(o){
       // v1/v2 -> v3：老师方案要求每天 15 分钟。只在题数还是默认值时才迁移，不覆盖手动设置
       if(!o.v || o.v < 3){
         if(o.dailyMode === "count" && (+o.dailyCount || DAILY) === DAILY) o.dailyMode = "time";
       }
       o.v = 3;
+      if(o.makeups) o.makeups=Array.isArray(o.makeups) ? [...new Set(o.makeups.filter(validDay))] : [];
+      if(o.makeupTasks) o.makeupTasks=readMakeupTasks(o.makeupTasks,o.makeups || []);
+      if(o.extraWork) o.extraWork=readMakeupTasks(o.extraWork,Object.keys(o.extraWork).filter(d=>o.extraWork[d]?.finished));
       o.dailyMode = o.dailyMode || "time";
       o.dailyCount = clampCount(o.dailyCount);
       o.dailyMin = clampMin(o.dailyMin);
@@ -475,12 +480,60 @@ function load(){
       o.sfx = (o.sfx && typeof o.sfx === "object") ? o.sfx : {on:true, vol:0.45};
       if(o.autoNext === undefined) o.autoNext = true;
       o.roundBase = Math.max(0, +o.roundBase || 0);   // 本轮起点（当时的 today.sec），用于扣减加练时长
+      if(!validDay(o.created) || o.created>today()){
+        const known=[today(),o.today.d,...Object.keys(o.history),...(o.makeups || []),...Object.keys(o.makeupTasks || {})];
+        o.created=known.filter(validDay).sort()[0];
+      }
+      trackGoals(o);
       return o;
     }
   }catch(e){}
   return fresh();
 }
-function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
+// 保留最近七个可补日和今天的目标。正数为分钟，负数为题数，自由练习按 15 分钟补。
+function goalCode(state){
+  return state.dailyMode==="count" ? -state.dailyCount : state.dailyMode==="free" ? 15 : state.dailyMin;
+}
+function validGoal(code){
+  return Number.isInteger(code) && ((code>=1 && code<=120) || (code<=-5 && code>=-2000));
+}
+function trackGoals(state){
+  const tk=today(), old=state.goals || {}, goals={};
+  let last=goalCode(state);
+  // 跳过几天没打开时，沿用最后一次保存的设置。
+  for(let i=7;i>0;i--){
+    const day=shiftDay(tk,-i);
+    if(day<state.created) continue;
+    if(validGoal(old[day])) last=old[day];
+    goals[day]=last;
+  }
+  goals[tk]=goalCode(state);
+  state.goals=goals;
+}
+// 对同一档案先核对上次读写的内容，旧页面不允许覆盖别处的新进度。
+function currentCopy(){
+  if(stalePage) return false;
+  if(localStorage.getItem(KEY)===diskSnapshot) return true;
+  stalePage=true;
+  if(typeof location.reload==="function"){
+    alert("另一页面已更新这个档案。本页将重新载入，避免覆盖新进度。");
+    location.reload();
+  }
+  return false;
+}
+window.addEventListener("storage",e=>{
+  if(e.key===KEY && document.visibilityState==="visible") currentCopy();
+});
+function save(){
+  if(!currentCopy()) return false;
+  if(!S.goals || S.goals[today()]!==goalCode(S)) trackGoals(S);
+  const data=JSON.stringify(S);
+  if(data!==diskSnapshot){
+    localStorage.setItem(KEY,data);
+    diskSnapshot=data;
+  }
+  return true;
+}
 function today(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 /** 今日状态：fo/fa = 今日首答答对数 / 首答总题数（只在这题第一次作答时计一次） */
 function freshToday(){ return { d: today(), n: 0, sec: 0, rs: 0, rn: 0, fo: 0, fa: 0 }; }
@@ -492,14 +545,23 @@ function markDone(){
   /* 错题重练不占正题额度：题数与时长都单独记账（rn / rs），
      today.n / today.sec 只反映正题——环形进度、「还差几题」、倒计时额度都只认正题。
      活跃地图仍按「当天一共练了多少」合并两本账，只做了重练的一天不会显示成空白。 */
+  if(makeupDay){
+    makeupRow().n++;
+    // 旧正题快照不能再把补练做完的题排到队首。
+    if(validSess()) S.sess.rebuild = true;
+    return;
+  }
   if(customMode) S.today.rn = (S.today.rn || 0) + 1;
   else S.today.n++;
   if(!S.history) S.history = {};
-  S.history[today()] = (S.today.n || 0) + (S.today.rn || 0);
+  S.history[today()] = (+S.history[today()] || 0) + 1;
 }
 function lvSt(i){
-  if(!S.st[i]) S.st[i] = {pass:1, done:{}};
-  return S.st[i];
+  let st=S.st[i];
+  if(!st || typeof st!=="object" || Array.isArray(st)) st=S.st[i]={pass:1, done:{}};
+  if(!st.done || typeof st.done!=="object") st.done={};
+  st.pass=Math.min(10,Math.max(1,Math.round(+st.pass) || 1));
+  return st;
 }
 /** 每轮目标：前 9 轮按 100×轮次递增；最后一轮直接做满整档，
  *  把题库末尾那 19~23 道零头也刷完（否则 6124 题永远只能覆盖 6000 题）。
@@ -556,14 +618,14 @@ function targetLine(){
   if(S.dailyMode === "time"){
     const targetSec = S.dailyMin * 60;
     if(doneSec >= targetSec) return "已达标，可再练 " + S.dailyMin + " 分";
-    const left = Math.ceil((targetSec - doneSec) / 60);
-    return doneSec ? "还差 " + left + " 分" : "5–15 均可";
+    const left = targetSec - doneSec;
+    return doneSec ? "还差 " + (left%60 ? duration(left*1000) : left/60 + " 分") : "5–15 均可";
   }
   return "不限量";
 }
 /** 顶部"当前练习"那一行 + 切换面板 */
 function renderWho(){
-  const cur = curPid();
+  const cur = PID;
   document.getElementById("whoName").textContent = pname(cur);
   const arr = profiles();
   let html = '<div class="whoTip">每个孩子各存一份独立进度 · 点名字切换，或新增一个</div>';
@@ -615,6 +677,12 @@ function renderWho(){
   };
 }
 function renderHome(){
+  if(!S.checkinVersion){
+    // 旧档可能同时存在正常打卡和补卡，升级时按和导入相同的规则修正。
+    if(S.makeups?.length || S.makeupTasks) mergeCheckins({});
+    S.checkinVersion=1;
+    save();
+  }
   renderWho();
   const box = document.getElementById("lvbox"); box.innerHTML = "";
   DATA.forEach((L,i)=>{
@@ -630,7 +698,8 @@ function renderHome(){
     box.appendChild(b);
   });
 
-  if(S.today.d !== today()){ S.today = freshToday(); save(); }
+  if(S.today.d !== today()){ S.today = freshToday(); S.roundBase=0; save(); }
+  else if(!S.goals || !S.goals[today()]) save();
 
   const st = lvSt(S.lv), L = DATA[S.lv], g = goalOf(S.lv, st.pass);
   const list = planList(S.lv).filter(k=>!st.done[k]);
@@ -650,7 +719,7 @@ function renderHome(){
   } else if (S.dailyMode === "time") {
     const gM = Math.max(1, +S.dailyMin || 10);
     ringPct = Math.min(100, (todaySec / 60) / gM * 100);
-    ringBig = todaySec < 60 ? todaySec + " 秒" : Math.round(todaySec / 60) + " 分";
+    ringBig = todaySec < 60 ? todaySec + " 秒" : Math.floor(todaySec / 60) + " 分";
     ringSub = "今日 / " + gM + " 分";
   } else {
     // 自由模式没有目标：环不画完成度（只留底环），中心只报今日累计题数。
@@ -732,13 +801,164 @@ function renderHome(){
   }
   renderCalendar();
 }
-/** 连续做题天数：今天还没做就从昨天算起，避免白天空窗显示断签 */
+// 正常打卡看 history。补练按漏打日期建任务，log 按实际练习日期记账。
+const MAKEUP_LIMIT = 4;
+let makeupDay = "", practiceDate = "";
+function validDay(day){
+  return typeof day==="string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && shiftDay(day,0)===day;
+}
+// 存档与活跃地图进度码共用校验，避免损坏的记录影响日历。
+function readMakeupLog(day,source){
+  const log={};
+  for(const [d,row] of Object.entries(source || {})){
+    if(validDay(d) && d>day && d<=shiftDay(day,7) && row &&
+       Number.isSafeInteger(row.ms) && row.ms>=0 && row.ms<=86400000 &&
+       Number.isSafeInteger(row.n) && row.n>=0 && row.n<=100000) log[d]={n:row.n,ms:row.ms};
+  }
+  return log;
+}
+function readMakeupTasks(tasks, days){
+  const out={};
+  for(const [day,t] of Object.entries(tasks || {})){
+    if(!validDay(day) || !t || !t.log || !Number.isInteger(t.goal)) continue;
+    if(t.mode==="time" ? (t.goal<60000 || t.goal>7200000 || t.goal%60000) :
+        (t.mode!=="count" || t.goal<5 || t.goal>2000)) continue;
+    const log=readMakeupLog(day,t.log);
+    const task={mode:t.mode,goal:t.goal,log};
+    if(t.reserved===true) task.reserved=true;
+    if(t.previous) task.previous=readMakeupLog(day,t.previous);
+    if(t.finished){
+      if(!days.includes(day) || !log[t.finished] || !validDay(t.finished)) continue;
+      task.finished=t.finished;
+    } else if(days.includes(day)) continue;
+    out[day]=task;
+  }
+  return out;
+}
+function makeupDays(){ return Array.isArray(S.makeups) ? S.makeups : []; }
+function makeupLeft(day){
+  // 已完成（含老版）和已扣次的任务按漏打日期去重。过期不返还。
+  const charged=new Set(makeupDays());
+  for(const [d,t] of Object.entries(S.makeupTasks || {})) if(t.reserved) charged.add(d);
+  let left=MAKEUP_LIMIT;
+  for(const d of charged) if(d.slice(0,7)===day.slice(0,7)) left--;
+  return Math.max(0,left);
+}
+function makeupTask(day){ return (S.makeupTasks || {})[day]; }
+function makeupUsed(tk){
+  // 老版只能补昨天，只有漏打日期时可反推出操作日。
+  return makeupDays().some(day=>(makeupTask(day)?.finished || shiftDay(day,1)) === tk);
+}
+function makeupBlock(day, tk){
+  if(day >= tk) return "只能补今天之前的日期";
+  if(S.history[day] > 0) return "当天已打卡";
+  if(makeupDays().includes(day)) return "已补卡";
+  if(day<S.created) return "这个日期早于建档日，不能补卡";
+  if(day < shiftDay(tk,-7)) return makeupTask(day)?.reserved ? "补练已过期，次数不返还" : "已超过 7 天补卡期限";
+  if(!makeupTask(day)?.reserved && !makeupLeft(day)) return monthName(day) + "补卡次数已用完";
+  if(makeupUsed(tk)) return day===shiftDay(tk,-7) ?
+    "今天已完成一次补卡，所选日期今天到期，无法再补" : "今天已完成一次补卡，明天可再补";
+  return "";
+}
+function newMakeup(day){
+  const code=S.goals?.[day] ?? goalCode(S);
+  return {mode:code<0 ? "count" : "time", goal:code<0 ? -code : code*60000, log:{}};
+}
+function dueText(day,tk){
+  const end=shiftDay(day,7);
+  return end===tk ? "今天到期" : end===shiftDay(tk,1) ? "明天到期" : end+" 到期";
+}
+function makeupTotal(task){
+  let n=0, ms=0;
+  for(const row of Object.values(task.log)){ n+=row.n; ms+=row.ms; }
+  return {n,ms};
+}
+function makeupWork(){
+  const totals = {};
+  for(const task of Object.values({...S.extraWork,...S.makeupTasks})){
+    for(const log of [task.log,task.previous || {}]) for(const [day,row] of Object.entries(log)){
+      const sum = totals[day] || (totals[day]={n:0,ms:0});
+      sum.n+=row.n; sum.ms+=row.ms;
+    }
+  }
+  return totals;
+}
+function duration(ms){
+  const s=Math.floor(ms/1000);
+  return Math.floor(s/60) + "分" + String(s%60).padStart(2,"0") + "秒";
+}
+function makeupTarget(task){
+  return task.mode === "count" ? task.goal + " 题" : (task.goal/60000) + " 分钟";
+}
+function makeupProgress(task){
+  const {n,ms}=makeupTotal(task);
+  return (task.mode === "count" ? n + " 题" : duration(ms)) + " / " + makeupTarget(task);
+}
+function monthName(day){ return Number(day.slice(5,7)) + " 月"; }
+
+const makeupDialog = document.getElementById("makeupDialog");
+function makeupMessage(title, info, label, action, back="取消"){
+  document.getElementById("makeupTitle").textContent = title;
+  document.getElementById("makeupInfo").textContent = info;
+  const go=document.getElementById("makeupGo"), cancel=document.getElementById("makeupCancel");
+  cancel.textContent = action ? back : "知道了";
+  cancel.onclick = ()=>makeupDialog.close();
+  go.classList.toggle("hide", !action);
+  go.textContent = label || "";
+  go.onclick = ()=>{ makeupDialog.close(); if(action) action(); };
+  makeupDialog.showModal();
+}
+function openMakeup(day){
+  const tk=today(), task=makeupTask(day), reason=makeupBlock(day,tk);
+  const work=makeupWork()[day];
+  const actual="当天常规练习及重练 " + (S.history[day] || 0) + " 题" +
+    (work ? "\n当天另做补练 " + work.n + " 题 · " + duration(work.ms) : "");
+  if(reason){
+    let info=actual + "\n" + reason;
+    if(task){
+      const {n,ms}=makeupTotal(task);
+      info+="\n" + (task.finished ? task.finished + " 补卡完成" : "已补练") + " · " + n + " 题 · " + duration(ms);
+    }
+    return makeupMessage(day,info);
+  }
+  const target=task || newMakeup(day);
+  const reserved=!!task?.reserved, left=makeupLeft(day);
+  const expiring=shiftDay(tk,-7);
+  const warning=day!==expiring && !makeupBlock(expiring,tk) ?
+    "\n注意，"+expiring.slice(5)+" 今天到期。先完成本次，今天就不能再补那天。" : "";
+  const details="训练进度　" + makeupProgress(target) + "\n" +
+    (reserved ? monthName(day)+"剩余 "+left+" 次，本次续练不再扣次。" :
+      (task ? "旧任务尚未扣次。" : "")+"开始即扣 "+monthName(day)+" 1 次，扣后剩 "+(left-1)+" 次。") +
+    "\n"+dueText(day,tk)+"，过期不退次。"+warning+
+    "\n不抵扣今日任务。"+(target.mode==="time" ? "计时补练至少做对 1 题。" : "");
+  makeupMessage("补卡训练 · " + day,details,task ? "继续补练" : "开始补练",()=>{
+    if(!currentCopy()) return;
+    if(tk!==today() || makeupBlock(day,today())) return renderHome();
+    if(roundAllDone(S.lv)) return makeupMessage("本轮已完成","请先在首页进入下一轮或切换级别，再点日期补练。");
+    if(importUndo) clearUndoImport();
+    if(!S.makeupTasks) S.makeupTasks={};
+    if(S.extraWork?.[day]){
+      // 冲突记录的练习量保留，重新补这一天时从零开始。
+      target.previous=S.extraWork[day].log;
+      delete S.extraWork[day];
+    }
+    target.reserved=true;
+    S.makeupTasks[day]=target;
+    if(!save()) return;
+    makeupDay=day; practiceDate=tk;
+    startPractice();
+  });
+}
+document.getElementById("cal").onclick=e=>{
+  const cell=e.target.closest("button[data-day]");
+  if(cell) openMakeup(cell.dataset.day);
+};
 function calcStreak(){
   const hist = S.history || {};
   const d = new Date(); d.setHours(0,0,0,0);
   if(!hist[dateKey(d)]) d.setDate(d.getDate()-1);
   let s = 0;
-  while(hist[dateKey(d)] > 0){ s++; d.setDate(d.getDate()-1); }
+  while(hist[dateKey(d)] > 0 || makeupDays().includes(dateKey(d))){ s++; d.setDate(d.getDate()-1); }
   return s;
 }
 /* ---------- 活跃地图 ----------
@@ -762,10 +982,16 @@ function heatLevel(n){
 }
 function calCell(key, label, hist, tk){
   const n = +(hist[key] || 0);
-  const fut = key > tk;                       // 未来日 ≠ 未做日
-  const cls = "cell lv" + heatLevel(n) + (fut ? " fut" : "") + (key === tk ? " cur" : "");
-  return '<div class="' + cls + '" title="' + key + ' · ' + n + ' 题"><span>' + label + '</span>' +
-         (n ? '<em>' + n + '</em>' : '') + '</div>';
+  if(key > tk) return '<div class="cell lv0 fut"><span>' + label + '</span></div>';
+  const made=makeupDays().includes(key), pending=makeupTask(key);
+  const available=!makeupBlock(key,tk);
+  const onlyMakeup=n>0 && !(S.history[key]>0);
+  const state=made ? "已补" : available ? (pending ? "续练" : "可补") : onlyMakeup ? "仅补练" : "";
+  const cls=made ? "makeup" : available ? "available" : "lv" + heatLevel(onlyMakeup ? 0 : n) + (key===tk ? " cur" : "");
+  const title=key + " · " + n + " 题" + (state ? " · " + state : "");
+  return '<button type="button" class="cell ' + cls + '" data-day="' + key + '" title="' + title +
+         '" aria-label="' + title + '"><span>' + label + '</span>' +
+         (state || n ? '<em>' + (state || n) + '</em>' : '') + '</button>';
 }
 /** 近 12 周：以「今天所在周的周一」往前 11 周为起点，共 84 格，行=周、列=星期 */
 function renderRolling(hist, tk){
@@ -805,13 +1031,30 @@ function renderCalDetail(hist, tk){
     const d = new Date(start); d.setDate(start.getDate() + i);
     const key = dateKey(d), n = +(hist[key] || 0), fut = key > tk;
     html += '<tr><td>' + key + '</td><td>' + (fut ? "—" : n + " 题") + '</td><td>' +
-            (fut ? "未到" : (n > 0 ? "有做题" : "未做")) + '</td></tr>';
+            (fut ? "未到" : (makeupDays().includes(key) ? "已补卡" : S.history[key] > 0 ? "已打卡" : n ? "仅补练" : "未做")) + '</td></tr>';
   }
   html += '</tbody></table>';
   document.getElementById("calDetail").innerHTML = html;
 }
 function renderCalendar(){
-  const hist = S.history || {}, tk = today();
+  const tk=today(), first=shiftDay(tk,-7), work=makeupWork();
+  const hist={...S.history};
+  for(const [day,row] of Object.entries(work)) hist[day]=(+hist[day] || 0)+row.n;
+  const extra=document.getElementById("makeupToday");
+  extra.classList.toggle("hide", !work[tk] || !(work[tk].ms || work[tk].n));
+  extra.textContent=work[tk] ? "今日另补练 " + duration(work[tk].ms) + " · " + work[tk].n + " 题" : "";
+  document.getElementById("makeupStatus").textContent="本月剩余 " + makeupLeft(tk) + " / " + MAKEUP_LIMIT + " 次";
+  const hints=[];
+  if(makeupUsed(tk)) hints.push("今天已完成一次补卡");
+  if(!makeupLeft(tk)) hints.push("本月次数已用完，已扣次的任务可在期限内续练");
+  if(first.slice(0,7)!==tk.slice(0,7)) hints.push("上月余 " + makeupLeft(first) + " 次，点「近 12 周」查看");
+  for(let i=7;i>0;i--){
+    const day=shiftDay(tk,-i), task=makeupTask(day);
+    if(makeupBlock(day,tk)) continue;
+    if(task || i>=6) hints.push(day.slice(5)+" "+dueText(day,tk)+(task ? "，已练 "+makeupProgress(task) : ""));
+  }
+  document.getElementById("makeupHint").textContent=hints.join(" · ");
+  document.getElementById("cal").dataset.today=tk;
   const rolling = mapView === "rolling";
   const r = rolling ? renderRolling(hist, tk) : renderMonth(hist, tk);
   const cal = document.getElementById("cal");
@@ -820,8 +1063,8 @@ function renderCalendar(){
   renderCalDetail(hist, tk);
   document.getElementById("statLabel").textContent = rolling ? "近 12 周累计" : "本月累计";
   document.getElementById("calHint").textContent = rolling
-    ? "每行一周，共 12 周；虚线格是还没到的日子，不计入累计。切「本月」可看每天做了几题"
-    : "虚线格是还没到的日子，不计入累计；切「近 12 周」可看跨月连续记录";
+    ? "每行一周，共 12 周；虚线格是还没到的日子，不计入累计。题数按实际练习日期统计，含补练"
+    : "虚线格是还没到的日子，不计入累计；题数含当天补练，切「近 12 周」可跨月补卡";
   document.getElementById("monthstat").textContent = r.q + " 题 · " + r.d + " 天有做题";
   document.getElementById("streak").textContent = "连续 " + calcStreak() + " 天";
   document.getElementById("vRolling").classList.toggle("on", rolling);
@@ -912,7 +1155,7 @@ document.getElementById("nextpass").onclick = ()=>{
 };
 /* ---------- 换设备：只搬「能接着做题」的核心进度 ----------
  * 默认传：档案名、今天已练时间、轮数、做过哪些题、待重做、模式与时长设置
- * 可选传：错题记录、活跃地图（默认不勾，守住精简口径）
+ * 始终传补卡额度、任务及近 7 天打卡，错题记录和完整 180 天地图可选。
  * 不传：首答记录 q、会话快照 sess、音效设置 sfx
  * 今天压成 t:[日期,题数,秒数]，只在同一天生效、按 max 合并，重复扫码不会虚增。
  * 活跃地图压成 m:[末日, 每字符代表一天的 base36 串]，比 {"日期":题数} 小一个数量级。 */
@@ -964,8 +1207,7 @@ function unpackIdx(o){
   });
   return out;
 }
-/* 活跃地图：最近 180 天，一个字符代表一天做了几题（0-9a-z，0 = 没记录）。
- * 每天 5–15 分钟很难超过 35 题，超出按 35 封顶；地图只表示活跃度，不参与判题。 */
+/* 活跃地图保留原来的 base36 串；超过 35 题的日期另存精确值，兼容旧码。 */
 const MAP_MAX_DAYS = 180;
 function shiftDay(dstr, delta){
   const p = String(dstr).split("-").map(Number);
@@ -973,25 +1215,36 @@ function shiftDay(dstr, delta){
   const d = new Date(p[0], p[1]-1, p[2] + delta);
   return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
 }
-function packMap(){
-  const h = S.history || {}, end = today(), days = [];
-  for(let i=MAP_MAX_DAYS-1;i>=0;i--){
+function packMap(length=MAP_MAX_DAYS){
+  const h = S.history || {}, end = today(), days = [], high=[];
+  for(let i=length-1;i>=0;i--){
     const v = +(h[shiftDay(end,-i)] || 0);
+    if(Number.isSafeInteger(v) && v>35) high.push(i,v);
     days.push(Number.isFinite(v) ? Math.min(35, Math.max(0, v)) : 0);
   }
   let first = 0;
   while(first < days.length && !days[first]) first++;   // 前面连续没记录的天不用传
   if(first >= days.length) return null;
-  return [end, days.slice(first).map(v=>v.toString(36)).join("")];
+  const packed=[end, days.slice(first).map(v=>v.toString(36)).join("")];
+  if(high.length) packed.push(high);
+  return packed;
 }
 function unpackMap(m){
   const out = {};
   if(!Array.isArray(m) || typeof m[0] !== "string" || typeof m[1] !== "string") return out;
   const end = m[0], s = m[1];
+  if(!validDay(end) || end>today() || s.length>MAP_MAX_DAYS) return out;
   for(let i=0;i<s.length && i<MAP_MAX_DAYS;i++){
     const v = parseInt(s[i], 36);
     if(!Number.isFinite(v) || v <= 0) continue;
     out[shiftDay(end, -(s.length-1-i))] = v;
+  }
+  if(Array.isArray(m[2])){
+    for(let i=0;i<m[2].length && i<2*MAP_MAX_DAYS;i+=2){
+      const offset=m[2][i], v=m[2][i+1];
+      if(Number.isInteger(offset) && offset>=0 && offset<s.length && Number.isSafeInteger(v) && v>35)
+        out[shiftDay(end,-offset)]=v;
+    }
   }
   return out;
 }
@@ -1004,19 +1257,29 @@ function cleanName(s){
 /** 本机当前档是不是「刚装好、还没动过」？只有这种档才允许被导入时直接改名 */
 function blankProfile(){
   if(!/^(孩子 \d+|1 号)$/.test(pname(PID))) return false;
-  if(S.sess) return false;
+  if(S.sess || makeupDays().length || Object.keys(S.makeupTasks || {}).length) return false;
   if(S.today && ((S.today.n || 0) || (S.today.sec || 0))) return false;
   const st = S.st || {};
   return !Object.keys(st).some(k => Object.keys((st[k] || {}).done || {}).length);
 }
 function makePortable(withWrong, withMap){
   const t = (S.today && S.today.d === today()) ? S.today : {n:0, sec:0};
-  const o = {v:3, kind:"portable", at:Date.now(), nm:cleanName(pname(PID)),
+  const o = {v:3, kind:"portable", at:Date.now(), nm:cleanName(pname(PID)), created:S.created,
              lv:S.lv, mode:S.mode,
              dailyMode:S.dailyMode, dailyCount:S.dailyCount, dailyMin:S.dailyMin,
-             t:[today(), t.n || 0, t.sec || 0, t.fo || 0, t.fa || 0],
+             t:[today(), t.n || 0, t.sec || 0, t.fo || 0, t.fa || 0, t.rn || 0, t.rs || 0],
              st:packSt(), retry:packIdx(S.retry)};
-  if(withMap){ const m = packMap(); if(m) o.m = m; }
+  // 精简码也带上补卡所需的近期打卡、月额度和训练目标。
+  const recent=packMap(withMap ? MAP_MAX_DAYS : 8);
+  if(recent) o[withMap ? "m" : "recent"]=recent;
+  const first=withMap ? shiftDay(today(),1-MAP_MAX_DAYS) : shiftDay(today(),-7).slice(0,7)+"-01";
+  const days=makeupDays().filter(d=>d>=first);
+  if(days.length) o.makeups=days;
+  const tasks=Object.entries(S.makeupTasks || {}).filter(([d])=>d>=first);
+  if(tasks.length) o.makeupTasks=Object.fromEntries(tasks);
+  if(withMap && S.extraWork) o.extraWork=Object.fromEntries(Object.entries(S.extraWork).filter(([d])=>d>=first));
+  const goals=Array.from({length:8},(_,i)=>S.goals?.[shiftDay(today(),i-7)] || goalCode(S));
+  if(goals.some(n=>n!==goalCode(S))) o.goals=goals;
   if(withWrong){
     const w = {};
     Object.keys(S.wrong || {}).forEach(k=>{
@@ -1025,6 +1288,70 @@ function makePortable(withWrong, withMap){
     o.wrong = w;
   }
   return JSON.stringify(o);
+}
+// 导入冲突仍保留已做的题数和时长，但不重复计入打卡和额度。
+function keepWork(day,task){
+  if(!task) return;
+  if(!S.extraWork) S.extraWork={};
+  S.extraWork[day]=task;
+}
+function mergeCheckins(o){
+  const tk=today(), first=shiftDay(tk,1-MAP_MAX_DAYS);
+  const map=unpackMap(o.m || o.recent);
+  if(Array.isArray(o.t) && validDay(o.t[0]) && o.t[0]<=tk){
+    const n=(+o.t[1] || 0)+(+o.t[5] || 0);
+    if(Number.isSafeInteger(n) && n>0) map[o.t[0]]=Math.max(map[o.t[0]] || 0,n);
+  }
+  for(const [day,n] of Object.entries(map)) S.history[day]=Math.max(+S.history[day] || 0,n);
+  const incoming=Array.isArray(o.makeups) ? o.makeups.filter(d=>validDay(d) && d>=first && d<tk) : [];
+  const tasks=readMakeupTasks(o.makeupTasks,incoming);
+  const oldDays=makeupDays(), oldTasks=S.makeupTasks || {};
+  const known=[S.created,o.created,...Object.keys(map),...incoming,...Object.keys(tasks)];
+  S.created=known.filter(d=>validDay(d) && d<=tk).sort()[0] || tk;
+  if(o.extraWork){
+    const extra=readMakeupTasks(o.extraWork,Object.keys(o.extraWork).filter(d=>o.extraWork[d]?.finished));
+    for(const [day,t] of Object.entries(extra)) if(day>=first && day<tk) keepWork(day,t);
+  }
+  // 先保留本机已扣名额，再接纳另一台设备的记录。正常打卡优先，每天最多完成一次。
+  S.makeups=[]; S.makeupTasks={};
+  const used=new Set();
+  function accept(day,task,done){
+    const prev=makeupTask(day);
+    if(makeupDays().includes(day)) return;
+    const finished=done && (task?.finished || shiftDay(day,1));
+    if(S.history[day]>0 || (finished && used.has(finished)) ||
+        ((done || task?.reserved) && !prev?.reserved && !makeupLeft(day))){
+      if(!prev) keepWork(day,task);
+      return;
+    }
+    if(done){
+      S.makeups.push(day); used.add(finished);
+      delete S.makeupTasks[day];
+    } else if(prev){
+      if(prev.mode!==task.mode || prev.goal!==task.goal) return;
+      const metric=task.mode==="count" ? "n" : "ms";
+      if(makeupTotal(prev)[metric]>=makeupTotal(task)[metric]) task=prev;
+      if(prev.reserved || tasks[day]?.reserved) task.reserved=true;
+    }
+    if(task) S.makeupTasks[day]=task;
+    if(S.extraWork) delete S.extraWork[day];
+  }
+  for(const d of oldDays) accept(d,oldTasks[d],true);
+  for(const [d,t] of Object.entries(oldTasks)) if(!t.finished) accept(d,t,false);
+  for(const d of incoming) accept(d,tasks[d],true);
+  for(const [d,t] of Object.entries(tasks)) if(!t.finished && d>=first && d<tk) accept(d,t,false);
+  // 旧设备没有逐日目标，使用进度码中的每日设置。已有任务继续使用锁定的目标。
+  if(Array.isArray(o.t) && validDay(o.t[0])){
+    const end=o.t[0];
+    S.goals=S.goals || {};
+    for(let i=0;i<8;i++){
+      const day=shiftDay(end,i-7);
+      if(day<S.created || day<shiftDay(tk,-7) || day>tk) continue;
+      const code=o.goals?.[i];
+      if(!S.goals[day] || validGoal(code)) S.goals[day]=validGoal(code) ? code : goalCode(S);
+    }
+  }
+  trackGoals(S);
 }
 function applyPortable(o){
   if(!o || o.kind !== "portable") throw new Error("不是进度码");
@@ -1051,17 +1378,16 @@ function applyPortable(o){
     S.today.n   = Math.max((+S.today.n || 0), (+o.t[1] || 0));
     S.today.sec = Math.max((+S.today.sec || 0), (+o.t[2] || 0));
     // 今日首答：老进度码只有 3 位，没有就保持本机值
+    if(o.t.length>=7){
+      S.today.rn=Math.max(+S.today.rn || 0,+o.t[5] || 0);
+      S.today.rs=Math.max(+S.today.rs || 0,+o.t[6] || 0);
+    }
     if(o.t.length >= 5){
       S.today.fo = Math.max((+S.today.fo || 0), (+o.t[3] || 0));
       S.today.fa = Math.max((+S.today.fa || 0), (+o.t[4] || 0));
     }
   }
-  // 活跃地图：按日期取较大值补齐，老记录不丢、重复导入幂等
-  if(o.m){
-    const m = unpackMap(o.m);
-    if(!S.history) S.history = {};
-    Object.keys(m).forEach(d=>{ S.history[d] = Math.max((+S.history[d] || 0), m[d]); });
-  }
+  mergeCheckins(o);
   S.roundBase = (S.today && S.today.d === today()) ? (S.today.sec || 0) : 0;   // 导入视作新一轮起点
   S.sess = null;                 // 旧会话快照作废，避免和搬来的进度打架
   save();
@@ -1296,6 +1622,7 @@ async function importFromCode(code){
   if(Array.isArray(o.t) && o.t[0] === today() && ((+o.t[1] || 0) > 0 || (+o.t[2] || 0) > 0))
     bits.push("今天已练 " + Math.round((+o.t[2] || 0)/60) + " 分钟");
   if(o.m) bits.push("活跃地图");
+  if(o.makeups || o.makeupTasks) bits.push("补卡额度和进度");
   const tail = bits.length ? bits.join("、") + "会一起带过来；首答记录保留本机，确定吗？"
                            : "首答记录保留本机，确定吗？";
   const curSt = lvSt(S.lv), curDone = Object.keys(curSt.done || {}).length;
@@ -1619,6 +1946,84 @@ let wrongThisQ = 0;   // 本题这一遍错了几次（进下一题归零）。�
 let customMode = false;                            // 当前是不是错题重练（快照要打标记，别被正常练习恢复）
 let lastCapCount = 0;                              // 最后一手吃了几子（吃子那手多留时间看清棋形）
 
+// 防挂机共用训练时钟。落子（含答错）、看答案和手动翻题才刷新思考时间。
+const IDLE_MS = 2 * 60 * 1000;
+let idleUntil = 0, pausedCountdown = false;
+function checkIdle(){
+  if(!idleUntil || paused || timeUp || Date.now() < idleUntil) return false;
+  pauseSession(true);
+  return true;
+}
+function practiceAction(){
+  // 后台节流可能让点击比定时器先到，不能直接延长已过期的时限。
+  if(paused || timeUp || checkIdle()) return false;
+  if(sessLast) idleUntil = Date.now() + IDLE_MS;
+  return true;
+}
+function practicePulse(){
+  if(paused || timeUp || !sessLast) return;
+  if(makeupDay) return makeupTick();
+  if(!running && checkIdle()) return;
+  settleSec();
+}
+function runSecClock(){
+  paused = false; hiddenPause = false;
+  sessLast = Date.now();
+  idleUntil = sessLast + IDLE_MS;
+  secTick = setInterval(practicePulse, 1000);
+}
+
+// 补练只用一只秒表，倒计时和存档都由同一份毫秒数计算。
+function makeupRow(){
+  const task=makeupTask(makeupDay);
+  return task.log[practiceDate] || (task.log[practiceDate]={n:0,ms:0});
+}
+function updateMakeupClock(){
+  const task=makeupTask(makeupDay), {n,ms}=makeupTotal(task);
+  remaining=task.mode==="time" ? Math.max(0,task.goal-ms) : 0;
+  const secs=Math.ceil(remaining/1000);
+  if(task.mode==="time" && !remaining && !n){
+    document.getElementById("clock").textContent="还需做对 1 题";
+    return;
+  }
+  document.getElementById("clock").textContent=task.mode==="count" ?
+    n + "/" + task.goal + " 题" : "剩余 " + Math.floor(secs/60) + ":" + String(secs%60).padStart(2,"0");
+}
+function makeupReady(task){
+  const total=makeupTotal(task);
+  return task.mode==="time" ? total.ms>=task.goal && total.n>0 : total.n>=task.goal;
+}
+function makeupTick(){
+  if(!makeupDay || paused) return;
+  if(practiceDate!==today()) return leavePractice();
+  settleSec();
+  updateMakeupClock();
+  if(makeupReady(makeupTask(makeupDay))) return leavePractice();
+  if(!checkIdle()) save();
+}
+function finishMakeup(){
+  const day=makeupDay, tk=practiceDate, task=makeupTask(day), total=makeupTotal(task);
+  const reached=makeupReady(task);
+  const reason=makeupBlock(day,tk);
+  makeupDay=""; practiceDate="";
+  if(!reached || reason){
+    save();
+    return null;
+  }
+  S.makeups=makeupDays().concat(day);
+  task.finished=tk;
+  save();
+  return {day,...total};
+}
+function showMakeupResult(result){
+  const {day,ms,n}=result;
+  const text=day + " 已补卡\n补练 " + duration(ms) + " · " + n + " 题\n" +
+    monthName(day) + "还可补 " + makeupLeft(day) + " 次";
+  SFX.done();
+  const start=roundAllDone(S.lv) ? null : ()=>startPractice();
+  makeupMessage("补卡成功",text,"开始今日训练",start,"返回首页");
+}
+
 function stopTimer(){ if(tickId){ clearInterval(tickId); tickId = null; } }
 /** 把「上次结算到现在」的可见时长结进 sessSec。
  *  用时间戳差值而不是数定时器次数：切后台会先结算再停，回来重置基准，
@@ -1626,8 +2031,19 @@ function stopTimer(){ if(tickId){ clearInterval(tickId); tickId = null; } }
  *  不足 1 秒的零头留在 secCarry，sessSec 始终是整数秒，原有显示与存档逻辑不用改。 */
 function settleSec(){
   if(paused || !sessLast) return;
-  const now = Date.now();
+  // 定时器即使迟到，也只结算到自动暂停的那一刻。
+  const now = Math.min(Date.now(), idleUntil || Infinity);
   const d = Math.min(5000, Math.max(0, now - sessLast));
+  if(makeupDay){
+    sessLast=now;
+    const midnight=new Date(practiceDate+"T00:00:00");
+    midnight.setDate(midnight.getDate()+1);
+    const active=Math.max(0,d-Math.max(0,now-midnight.getTime()));
+    const task=makeupTask(makeupDay), total=makeupTotal(task);
+    const room=task.mode==="time" && total.ms<task.goal ? task.goal-total.ms : active;
+    makeupRow().ms+=Math.min(room,active);
+    return;
+  }
   secCarry += d;
   const add = Math.floor(secCarry / 1000);
   if(add){ sessSec += add; secCarry -= add * 1000; }
@@ -1637,14 +2053,13 @@ function stopSecClock(){
   if(secTick) clearInterval(secTick);
   secTick = null;       // 无条件标记「已停」，不依赖 interval 返回值的真假
   settleSec();          // 停之前把最后一段零头结掉
+  idleUntil = 0;
   sessLast = 0;         // 0 = 已停，后台期间不再累计
 }
 function startSecClock(init){
   stopSecClock();                        // 先结掉并停掉旧时钟
   sessSec = init || 0; secCarry = 0;
-  paused = false; hiddenPause = false;
-  sessLast = Date.now();
-  secTick = setInterval(()=>{ if(!paused && !timeUp) settleSec(); }, 1000);
+  runSecClock();
 }
 /** 只暂停 / 恢复秒表，与「有没有倒计时」(running) 解耦。
  *  auto=true 表示切后台自动暂停，回到前台会自动续上，不弹遮罩也不要求点「继续」。 */
@@ -1655,20 +2070,22 @@ function pauseSec(auto){
 }
 function resumeSec(){
   if(!paused || timeUp) return;
-  paused = false; hiddenPause = false;
-  sessLast = Date.now();
-  if(!secTick) secTick = setInterval(()=>{ if(!paused && !timeUp) settleSec(); }, 1000);
+  runSecClock();
 }
 /** 把「这次做到哪儿了」存下来。只在题与题之间存，恢复时当前题从头开始。 */
 function saveSess(){
+  if(makeupDay){
+    settleSec();
+    if(makeupReady(makeupTask(makeupDay))) return leavePractice();
+    save(); return;
+  }
   if(!cur) return;
   // 时间到＝这轮已经结束，别再存"还剩 0 秒"的快照。
   // 否则切后台/锁屏会把它写回来，下次打开就是「接着上次 · 1 分钟」——
   // 那 1 分钟是恢复路径的下限兜底，看着像"设置被改成了 1 分钟"。
   if(timeUp) return;
-  // 队列空了＝这一轮已经做完（"做完啦"）。存下来的快照恢复后只剩最后一题，
-  // 再做一遍还会让今日题数 +1，凭空多算一题。
-  if(!queue.length) return;
+  // 正在做最后一题也要存剩余时间，但已经答完不能再恢复。
+  if(!queue.length && ((!sessLast && !paused) || answered || lvSt(S.lv).done[curIdx])) return;
   S.sess = { day: today(), at: Date.now(), lv: S.lv, pass: lvSt(S.lv).pass, mode: S.dailyMode,
              left: remaining, queue: queue.slice(), cur: curIdx,
              // ok/bad 要分开存：只存 sessN 的话，恢复时会把"本次做题数"当成"本次对"，
@@ -1703,12 +2120,13 @@ function endSession(){
 }
 /** 倒计时按"实际在做题的时间"累计，暂停/切后台都不走表 */
 function tick(){
-  const now = Date.now();
+  if(paused) return;
+  const now = Math.min(Date.now(), idleUntil || Infinity);
   // 单次最多扣 5 秒：万一系统把定时器节流（或设备睡眠后没触发 visibilitychange），
   // 不至于一口气把十几分钟全扣掉
-  if(running) remaining = Math.max(0, remaining - Math.min(5000, now - lastTick));
+  if(running) remaining = Math.max(0, remaining - Math.min(5000, Math.max(0, now - lastTick)));
   lastTick = now;
-  const m = Math.floor(remaining/60000), s = Math.floor(remaining%60000/1000);
+  const whole=Math.ceil(remaining/1000), m = Math.floor(whole/60), s = whole%60;
   document.getElementById("clock").textContent =
       remaining > 0 ? ("剩余 " + m + ":" + String(s).padStart(2,"0")) : "0:00";
   if(remaining <= 0 && !timeUp){
@@ -1721,7 +2139,7 @@ function tick(){
     document.getElementById("fb").className = "fb";
     document.getElementById("fb").textContent = "时间到，这轮就到这儿" +
         ((S.today.sec || 0) >= S.dailyMin*60 ? "（今天的 " + S.dailyMin + " 分钟够了）" : "");
-  }
+  } else if(running) checkIdle();
 }
 
 /** 棋盘中央闪一次大字（时间到 / 本次做完共用）。
@@ -1777,32 +2195,53 @@ function startCountdown(ms){
 function setTypesDisabled(on){
   document.querySelectorAll("#types button").forEach(b=>{ b.disabled = on; });
 }
-function pauseSession(){
-  if(!running || timeUp) return;
+function pauseSession(idle=false){
+  if(paused || timeUp || (!running && !idle)) return;
+  pausedCountdown = running;
   running = false; stopTimer();
-  pauseSec(false);                 // 秒表一并结算并停，不再直接改 paused
+  pauseSec(false);
+  if(makeupDay){
+    updateMakeupClock();
+    if(makeupReady(makeupTask(makeupDay))) return leavePractice();
+  }
   saveSess();
-  setTypesDisabled(true);          // 暂停时错因区不可点（A-14）
-  document.getElementById("pause").textContent = "继续";
+  setTypesDisabled(true);
+  document.getElementById("nextAfterWrong").disabled = true;
+  const button = document.getElementById("pause");
+  button.classList.remove("hide");
+  button.textContent = "继续";
+  document.getElementById("pauseTitle").textContent = idle ? "2 分钟未操作，已自动暂停" : "已暂停";
   document.getElementById("pauseMask").classList.remove("hide");
 }
 function resumeSession(){
-  if(timeUp || running) return;
-  running = true; lastTick = Date.now();
-  stopTimer(); tickId = setInterval(tick, 250);
-  resumeSec();                     // 秒表恢复
+  if(timeUp || running || !paused || hiddenPause) return;
+  if(makeupDay && practiceDate!==today()) return leavePractice();
+  running = pausedCountdown;
+  lastTick = Date.now();
+  stopTimer();
+  if(running && !makeupDay) tickId = setInterval(tick, 250);
+  resumeSec();
   setTypesDisabled(false);
-  document.getElementById("pause").textContent = "暂停";
+  document.getElementById("nextAfterWrong").disabled = false;
+  const button = document.getElementById("pause");
+  button.textContent = "暂停";
+  button.classList.toggle("hide", !running);
   document.getElementById("pauseMask").classList.add("hide");
 }
-document.getElementById("start").onclick = ()=>{
+document.getElementById("start").onclick = ()=>startPractice();
+function startPractice(){
+  if(!currentCopy()) return;
+  if(S.today.d!==today()){ S.today=freshToday(); S.roundBase=0; save(); }
   SFX.unlock();
   const st = lvSt(S.lv);
   // 待重做的题即使已经"做对过"也要排进来：
   // 「错 3 次才做对」的题同时有 done=1 和 retry=1，只按 done 过滤会把它一起剔掉，
   // 结果 planList 插好的队首白插了。
   const all = planList(S.lv).filter(k => !st.done[k]);
-  const snap = validSess();
+  const task = makeupDay ? makeupTask(makeupDay) : null;
+  const snap = task ? null : validSess();
+  const countLeft=S.dailyCount - (S.today.n % S.dailyCount);
+  document.getElementById("play").classList.toggle("supplement",!!task);
 
   customMode = false;
   ok = 0; bad = 0; sessN = 0; timeUp = false; requeued = {}; stopTimer();
@@ -1816,10 +2255,17 @@ document.getElementById("start").onclick = ()=>{
   document.getElementById("pause").classList.toggle("hide", S.dailyMode !== "time");
 
   let initSec = 0, roundMin = S.dailyMin;   // 本轮实际拿到多少分钟（今天已做过一部分时，会小于设置值）
-  if(snap){
+  if(task){
+    queue=all.slice();
+    running=task.mode==="time";
+    document.getElementById("pause").classList.toggle("hide", !running);
+    updateMakeupClock();
+  } else if(snap){
     // 接着上次被打断的那次：题目从当前题起，剩余时间也接上
     queue = snap.queue.slice();
     if(snap.cur !== null && snap.cur !== undefined) queue.unshift(snap.cur);
+    if(snap.rebuild || st.done[snap.cur]) queue=all.slice();
+    if(S.dailyMode==="count") queue=queue.slice(0,countLeft);
     sessN = snap.done || 0;
     ok = (snap.ok !== undefined) ? snap.ok : sessN;   // 旧快照没有 ok 字段，退回原口径
     bad = snap.bad || 0;
@@ -1828,12 +2274,12 @@ document.getElementById("start").onclick = ()=>{
       // 上限：今天还有额度就用额度，已经做够就按设定时长（别再写死成 1 分钟/5 分钟）
       const rest = S.dailyMin*60 - (S.today.sec || 0);
       const capSec = rest > 0 ? rest : S.dailyMin*60;
-      const ms = Math.max(60000, Math.min(snap.left || 0, capSec*1000));
-      roundMin = Math.round(ms / 60000);
+      const ms = Math.min(snap.left || capSec*1000, Math.max(1,capSec-initSec)*1000);
+      roundMin = Math.ceil(ms/1000)/60;
       startCountdown(ms);
     }
   } else if(S.dailyMode === "count"){
-    queue = all.slice(0, S.dailyCount);
+    queue = all.slice(0, countLeft);
   } else if(S.dailyMode === "time"){
     queue = all.slice();
     // 倒计时接续"今天还剩多少分钟"，而不是每次都从满额重来
@@ -1855,8 +2301,7 @@ document.getElementById("start").onclick = ()=>{
     } else {
       S.roundBase = doneSec;      // 今日额度还没用完，本轮从当前位置起算
     }
-    if(leftSec < 60) leftSec = 60;       // 至少 1 分钟，免得一进来就"时间到"
-    roundMin = Math.round(leftSec / 60);
+    roundMin = leftSec / 60;
     startCountdown(leftSec * 1000);
   } else {
     queue = all.slice();          // 自由模式：不限量，做到点返回
@@ -1864,19 +2309,25 @@ document.getElementById("start").onclick = ()=>{
   startSecClock(initSec);
 
   const st2 = lvSt(S.lv);
-  document.getElementById("phead").textContent =
+  document.getElementById("phead").textContent = task ? "补练 " + makeupDay.slice(5) + " · " + DATA[S.lv].lb :
       DATA[S.lv].lb + " · 第 " + st2.pass + " 轮 · " +
       // 限时模式要报"本轮实际拿到的分钟数"，不是设置值：今天做过一部分时这轮可能只有 5 分钟，
       // 若照抄设置里的 15，用户会以为"明明 15 分钟怎么 5 分钟就结束"。
-      (S.dailyMode==="free" ? "自由" : (S.dailyMode==="count" ? S.dailyCount+" 题" : roundMin+" 分钟")) +
+      (S.dailyMode==="free" ? "自由" : (S.dailyMode==="count" ? queue.length+" 题" : Number.isInteger(roundMin) ? roundMin+" 分钟" : duration(Math.round(roundMin*60000)))) +
       (snap ? " · 接着上次" : "");
   document.getElementById("home").classList.add("hide");
   document.getElementById("play").classList.remove("hide");
   nextQ();
-};
-document.getElementById("quit").onclick = ()=>{
+}
+document.getElementById("quit").onclick = leavePractice;
+function leavePractice(){
   clearTimeout(autoTimer); autoTimer = null;
-  stopTimer(); stopSecClock(); endSession(); clearSess();
+  stopTimer(); stopSecClock();
+  let result=null;
+  if(makeupDay) result=finishMakeup();
+  else { endSession(); clearSess(); }
+  running=false; cur=null; queue=[];
+  document.getElementById("play").classList.remove("supplement");
   SFX.cancel();                     // 掐掉还没响的延时音效，退出后不该再冒出"叮"
   // 返回首页＝这次做题结束，把所有"做题态"收干净。
   // 光藏起 #play 不够：暂停态、时间到态、冷却定时器、禁用的错因区都会留到下一局，
@@ -1886,6 +2337,7 @@ document.getElementById("quit").onclick = ()=>{
   wrongThisQ = 0;
   resetCool();
   setTypesDisabled(false);
+  document.getElementById("nextAfterWrong").disabled = false;
   document.getElementById("types").classList.add("hide");
   document.getElementById("nextAfterWrong").classList.add("hide");
   document.getElementById("pauseMask").classList.add("hide");
@@ -1896,7 +2348,8 @@ document.getElementById("quit").onclick = ()=>{
   document.getElementById("play").classList.add("hide");
   document.getElementById("home").classList.remove("hide");
   renderHome();
-};
+  if(result) showMakeupResult(result);
+}
 /** 答对后自动进下一题；多步题多给一点时间看清整块棋形 */
 function scheduleAutoNext(){
   clearTimeout(autoTimer); autoTimer = null;
@@ -1918,9 +2371,25 @@ function nextQ(){
     const k = queue.shift();
     if(Number.isInteger(k) && k >= 0 && k < DATA[S.lv].p.length){ idx = k; break; }
   }
+  if(idx === null && makeupDay){
+    // 达到轮次边界时保留补练余额，由孩子确认是否进入下一轮。
+    const finishedRound=roundAllDone(S.lv);
+    const day=makeupDay;
+    leavePractice();
+    if(!makeupTask(day).finished && finishedRound && !makeupBlock(day,today())){
+      if(lvSt(S.lv).pass>=10) return makeupMessage("本级已完成","补练进度已保存。换个级别后，点原日期继续。");
+      makeupMessage("本轮已完成","补练进度已保存。进入下一轮继续补练？","继续补练",()=>{
+        if(!roundAllDone(S.lv) || makeupBlock(day,today())) return renderHome();
+        document.getElementById("nextpass").click();
+        makeupDay=day; practiceDate=today(); startPractice();
+      },"返回首页");
+    }
+    return;
+  }
   if(idx === null){
     // 队列做完：把本次实际做题秒数结进今日，别让秒表在「本次做完啦」页面上继续空转
-    stopSecClock(); endSession();
+    running=false; stopTimer(); stopSecClock(); endSession();
+    document.getElementById("pause").classList.add("hide");
     SFX.done(); clearSess();
     // 务必收掉残留的错因按钮：题已经做完了，这时点「没数清气」会给已完成的题写错因、
     // 还会把它拉进待重做队列（curIdx 仍停在最后一题）。
@@ -2105,7 +2574,15 @@ function solved(capText){
     delete S.wrong[S.lv][curIdx];
   }
   markDone();
+  if(!makeupDay && !customMode && S.dailyMode==="count" && S.today.n%S.dailyCount===0){
+    queue=[]; S.sess=null;
+  }
   document.getElementById("ir").textContent = ok;
+  if(makeupDay){
+    const task=makeupTask(makeupDay);
+    settleSec(); updateMakeupClock();
+    if(makeupReady(task)) return leavePractice();
+  }
   if(timeUp){
     // 时间到后做完手上这题：直接给收工引导，不再被「正确 ✔」覆盖（A-15）
     document.getElementById("fb").className = "fb";
@@ -2155,9 +2632,10 @@ function resetCool(){
   if(svg) svg.classList.remove("cool");
 }
 function onTap(e){
+  if(makeupDay && practiceDate!==today()) return leavePractice();
   if(paused) return;                                                    // 已暂停，棋盘不响应
   if(timeUp) return;                                                    // 时间到就是结束了：只能「返回」或「再来 5 分钟」
-  if(answered) { clearTimeout(autoTimer); autoTimer = null; nextQ(); return; }
+  if(answered) { if(practiceAction()) nextQ(); return; }
   const el = e.currentTarget, rect = el.getBoundingClientRect(), vb = el.viewBox.baseVal;
   const px = (e.clientX - rect.left) / rect.width * vb.width;
   const py = (e.clientY - rect.top) / rect.height * vb.height;
@@ -2179,6 +2657,7 @@ function onTap(e){
   // 注意这是唯一会"静默忽略"的地方，且只有 1.2 秒；别再往这里加静默拦截，
   // 点下去没反应是最难理解的反馈。
   if(!hit && Date.now() < lockUntil) return;
+  if(!practiceAction()) return;
 
   // 首答判定：只认本会话的第一手。这是"重新算对"和"记得上次点这里"的唯一分界
   if(!firstJudged && alive.length && alive[0].length){
@@ -2235,6 +2714,7 @@ function revealAnswer(reason){
   if(paused) return;                              // 暂停时不结算
   if(answered) return;                            // 已做完/已看过答案，再点只会污染数据
   if(timeUp) return;                              // 时间到＝本轮结束
+  if(!practiceAction()) return;
   if(!S.wrong[S.lv]) S.wrong[S.lv] = {};
   S.wrong[S.lv][curIdx] = reason || "看答案";
   // 注意：这里**不写** S.retry。retry 的语义是"下次开始练习时插到队首"，
@@ -2276,8 +2756,8 @@ function revealAnswer(reason){
   save();
 }
 document.getElementById("revealBtn").onclick = ()=>{ revealAnswer("看答案"); };
-document.getElementById("nextAfterWrong").onclick = ()=>{  document.getElementById("nextAfterWrong").classList.add("hide");
-  nextQ();
+document.getElementById("nextAfterWrong").onclick = ()=>{
+  if(practiceAction()) nextQ();
 };
 renderHome();
 
@@ -2293,8 +2773,20 @@ document.getElementById("whoBtn").onclick = ()=>{
 document.getElementById("pause").onclick = ()=>{
   if(running) pauseSession(); else resumeSession();
 };
+window.addEventListener("pagehide",()=>{
+  if(!makeupDay) return;
+  settleSec();
+  if(makeupReady(makeupTask(makeupDay))) leavePractice();
+  else save();
+});
 function onVisibility(){
+  if(document.visibilityState==="visible"){
+    if(!currentCopy()) return;
+    if(makeupDay && practiceDate!==today()) return leavePractice();
+    if(!cur && document.getElementById("cal").dataset.today!==today()) renderHome();
+  }
   if(document.visibilityState === "hidden"){
+    if(!sessLast || paused || checkIdle()) return;
     if(running && !timeUp){ pauseSession(); return; }   // 内部已 saveSess
     pauseSec(true); saveSess();
   } else if(hiddenPause){
@@ -2323,7 +2815,7 @@ document.getElementById("resetToday").onclick = ()=>{
   if(!sec && !n && !rs && !rn){ alert("今天还没有记录，不用重置"); return; }
   if(!confirm("把今天的 " + Math.round(sec/60) + " 分钟、 " + n + " 题清零？" +
               (rs >= 60 ? "\n（今天的错题重练 " + Math.round(rs/60) + " 分钟也一并清掉）" : "") +
-              "\n（活跃地图里今天那格也会清空；做到第几轮不受影响）")) return;
+              "\n（今天的常规练习和重练记录会清空，补练和轮次不受影响）")) return;
   S.today = freshToday();
   if(S.history) delete S.history[today()];
   S.sess = null;
