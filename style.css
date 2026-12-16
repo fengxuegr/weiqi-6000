@@ -436,6 +436,41 @@ input[type=range]{width:96px;accent-color:var(--brand);vertical-align:middle;hei
 .qrBox svg{width:100%;max-width:300px;height:auto;display:block}
 .qrHint{font-size:12px;color:var(--ink-4);text-align:center;margin-bottom:8px}
 
+/* 家长复盘 */
+.topicEntry{display:flex;width:100%;align-items:center;justify-content:space-between;
+  background:var(--brand-soft);border:0;border-radius:var(--r-sm);padding:10px 12px;
+  margin-top:10px;color:var(--brand-strong);font:inherit;font-weight:700;min-height:44px;cursor:pointer}
+.topicEntry span{font-size:var(--fs-xs);font-weight:500}
+#topicDialog{width:min(560px,96vw);max-height:90vh;background:var(--surface);color:var(--ink-1);
+  border:1px solid var(--line);border-radius:var(--r-md);padding:16px}
+#topicDialog::backdrop{background:rgba(35,24,10,.45)}
+#topicDialog .top{position:sticky;top:-16px;background:var(--surface);padding:8px 0;z-index:1}
+#topicTitle{font-size:var(--fs-h2);color:var(--brand)}
+#topicDialog .seg button{padding:0 10px;font-size:var(--fs-sm)}
+#topicSummary{padding:12px;margin:12px 0;background:var(--brand-soft);color:var(--brand-strong);
+  font-size:var(--fs-sm);line-height:1.65;border-radius:var(--r-sm)}
+.topicRow{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;align-items:center;
+  text-align:center;width:100%;font:inherit;font-size:var(--fs-sm);border:none;
+  border-top:1px solid var(--track);color:var(--ink-2);background:none;padding:9px 0;min-height:44px}
+.topicRow>:first-child{text-align:left}
+button.topicRow{cursor:pointer}
+.topicRow strong{color:var(--brand-strong)}
+.topicRow small,.topicHead{font-size:var(--fs-xs);color:var(--ink-3)}
+.topicRow small{display:block;margin-top:3px}
+.topicRow[aria-expanded=true]{background:var(--surface-2)}
+.topicExamples{max-height:240px;overflow:auto;background:var(--surface-2);padding:0 6px}
+.topicExamples button{display:flex;justify-content:space-between;text-align:left;width:100%;min-height:44px;
+  color:var(--ink-2);background:none;border:none;align-items:center;cursor:pointer;font:inherit;font-size:var(--fs-xs)}
+.topicExamples b{color:var(--brand)}
+#reviewTopics,#reviewFacts{font-size:var(--fs-sm);color:var(--brand-strong);margin:8px 0;line-height:1.6}
+#reviewFacts,#reviewHistory{white-space:pre-line}
+#reviewFacts:empty,#reviewHistory:empty{display:none}
+#skipReview{border:0;margin-bottom:8px;color:var(--brand-strong);font-weight:600;min-height:44px}
+@media(max-width:370px){
+  #topicDialog{padding:10px}
+  #topicDialog .seg button{padding:0 7px}
+  .topicRow{font-size:var(--fs-xs)}
+}
 /* ---------- 错题集 ---------- */
 /* 错题集独立成卡（原来塞在「每日节奏」最底部，家长找不到入口）：
    卡片标题行右侧挂一个徽标按钮，有错题时实心红、0 道时灰色描边 */
@@ -448,15 +483,30 @@ input[type=range]{width:96px;accent-color:var(--brand);vertical-align:middle;hei
 .wrongN.has{border-color:var(--no);background:var(--no);color:var(--surface)}
 .wrongN:active{transform:translateY(1px)}
 .wrongHint{margin:0}
+#wrongSummary:not(:empty){margin-bottom:5px;font-size:var(--fs-sm);color:var(--brand);font-weight:600}
+.wrongN[aria-expanded=true]::after{content:" ▴"}
 .wrongList{margin:6px 0 4px;border:1px solid var(--line);border-radius:var(--r-sm);
            background:var(--surface);overflow:hidden}
 .wrongList:not(.hide){margin-top:10px}
 .wrongList .emptyLine{padding:12px;font-size:var(--fs-xs);color:var(--ink-4);text-align:center}
-.wrow{display:flex;gap:8px;padding:10px;font-size:var(--fs-sm);
+.wrow{display:flex;align-items:center;gap:6px;padding:10px;font-size:var(--fs-sm);
       border-bottom:1px solid var(--track);color:var(--ink-2)}
 .wrow:last-of-type{border-bottom:0}
-.wrow .wn{font-weight:700;color:var(--ink-1);min-width:62px}
-.wrow .wr{flex:1;color:var(--brand)}
+.wrow .chip{padding:0 10px}
+.wrow .wr{flex:1;min-width:0;overflow-wrap:anywhere;font-size:var(--fs-xs)}
+.wrow strong{display:inline-block;color:var(--ink-1);font-size:var(--fs-sm)}
+.wrow small{display:block;margin-top:4px;color:var(--brand);font-size:var(--fs-xs)}
+.wbatch{display:block;width:100%;border:0;background:var(--brand-soft);color:var(--brand);
+  font:inherit;font-size:var(--fs-sm);font-weight:700;min-height:44px;cursor:pointer}
+.wrongList button:disabled,#reviewDialog button:disabled{opacity:.5;cursor:default}
+#clearWrong{color:var(--ink-4);min-height:44px}
+#reviewDialog{width:min(450px,94vw);padding:16px}
+#reviewTitle{color:var(--brand);font-size:var(--fs-h2)}
+#reviewGoal,#reviewStep{font-size:var(--fs-sm);margin:10px 0;overflow-wrap:anywhere}
+#reviewStep{text-align:center;font-weight:600}
+#reviewBoard{max-height:52vh}
+.reviewActions{display:flex;gap:10px}
+.reviewActions button{flex:1}
 /* 错题列表默认只摊开前 5 道，其余折叠：24 道全铺开会把首页顶得看不见底 */
 .wlist .wrow:nth-child(n+6){display:none}
 .wlist.open .wrow:nth-child(n+6){display:flex}
@@ -546,9 +596,10 @@ input[type=range]{width:96px;accent-color:var(--brand);vertical-align:middle;hei
 .cal.rolling .cell.makeup span:after{content:"补";margin-left:1px}
 #makeupHint:empty{display:none}
 #makeupStatus,#makeupHint,#makeupToday{color:var(--brand)}
-#makeupDialog{width:min(360px,92vw);border:1px solid var(--line);border-radius:var(--r-md);
-  color:var(--ink-1);background:var(--surface);padding:22px}
-#makeupDialog::backdrop{background:rgba(35,24,10,.45)}
+#makeupDialog,#reviewDialog{border:1px solid var(--line);border-radius:var(--r-md);
+  color:var(--ink-1);background:var(--surface)}
+#makeupDialog{width:min(360px,92vw);padding:22px}
+#makeupDialog::backdrop,#reviewDialog::backdrop{background:rgba(35,24,10,.45)}
 #makeupTitle{font-size:var(--fs-h2);color:var(--brand);margin:0 0 12px}
 #makeupInfo{white-space:pre-line;line-height:1.85;font-size:var(--fs-sm)}
 .makeupActions{display:flex;gap:10px;margin-top:18px}

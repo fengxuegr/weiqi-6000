@@ -1,6 +1,7 @@
 
 const BASE = new URLSearchParams(location.search).has("dev") ? "gotest_loop_dev" : "gotest_loop_v1";
 const DAILY = 20;           // 默认每日题数（设置里可填 5~2000）
+const NB = 19, DIRS = [[-1,0],[1,0],[0,-1],[0,1]];
 const PKEY = BASE + "_profiles";
 const CKEY = BASE + "_current";
 
@@ -448,7 +449,7 @@ function clampCount(v){
 }
 function fresh(){
   return {v:3, checkinVersion:1, created:today(), lv:0, mode:"strict", dailyMode:"time", dailyCount:DAILY, dailyMin:10,
-          st:{}, wrong:{}, retry:{}, q:{}, sfx:{on:true, vol:0.45}, autoNext:true,
+          st:{}, wrong:{}, review:{}, study:{}, retry:{}, q:{}, sfx:{on:true, vol:0.45}, autoNext:true,
           today:{d:"", n:0, sec:0}, history:{}};
 }
 function load(){
@@ -475,6 +476,8 @@ function load(){
       o.q = (o.q && typeof o.q === "object" && !Array.isArray(o.q)) ? o.q : {};
       o.st = (o.st && typeof o.st === "object" && !Array.isArray(o.st)) ? o.st : {};
       o.wrong = (o.wrong && typeof o.wrong === "object" && !Array.isArray(o.wrong)) ? o.wrong : {};
+      o.review = readReviews(o.wrong, o.review);
+      o.study = readStudy(o.study);
       o.retry = (o.retry && typeof o.retry === "object" && !Array.isArray(o.retry)) ? o.retry : {};  // 待重做（点了错因看答案的题）
       o.today = (o.today && typeof o.today === "object") ? o.today : {d:"", n:0, sec:0};
       o.sfx = (o.sfx && typeof o.sfx === "object") ? o.sfx : {on:true, vol:0.45};
@@ -567,8 +570,85 @@ function lvSt(i){
  *  把题库末尾那 19~23 道零头也刷完（否则 6124 题永远只能覆盖 6000 题）。
  *  手动设置进度、进入下一轮的文案都走这里，避免同一个上限写死在多处。 */
 function goalOf(i, pass){ return pass >= 10 ? DATA[i].n : Math.min(100*pass, DATA[i].n); }
-function wrongOf(i){
-  const o = S.wrong[i] || {}; return Object.keys(o).map(Number).sort((a,b)=>a-b);
+// wrong 保持旧版的题号 → 错因。复习记录独立保存，旧错题没有日期，今天即可复习。
+function readReviews(wrong, source){
+  const out = {};
+  for(const [lv, rows] of Object.entries(source || {})){
+    if(!DATA[lv]?.p || !wrong[lv]) continue;
+    for(const [i, row] of Object.entries(rows || {})){
+      const problem = DATA[lv].p[i];
+      if(!problem || !wrong[lv][i] || !row) continue;
+      const rec = {};
+      for(const key of ["miss","first","second","done","seen"]){
+        if(validDay(row[key])) rec[key] = row[key];
+      }
+      if(rec.first && rec.first <= rec.miss) delete rec.first;
+      if(!rec.first || rec.second < shiftDay(rec.first,3)) delete rec.second;
+      if(!rec.first || rec.done < shiftDay(rec.second || rec.first,rec.second ? 7 : 3)) delete rec.done;
+      if(Number.isSafeInteger(row.errors) && row.errors>0) rec.errors=row.errors;
+      if(Array.isArray(row.err) && validError(problem,row.err)) rec.err=row.err;
+      (out[lv] ||= {})[i] = rec;
+    }
+  }
+  return out;
+}
+function answerLines(problem){
+  return problem.qa?.length ? problem.qa : [problem.q || []];
+}
+// 在原 19 路坐标上变换所有分支，复盘时把错点映射回原题。
+function orientPoint([y,x,...tail],t){
+  if(t&4) [y,x]=[x,y];
+  return [t&1 ? 18-y : y,t&2 ? 18-x : x,...tail];
+}
+function inversePoint(y,x,t){
+  if(t&1)y=18-y;
+  if(t&2)x=18-x;
+  return t&4 ? [x,y] : [y,x];
+}
+function orientProblem(p,t){
+  if(!t) return p;
+  const transform=line=>line.map(a=>orientPoint(a,t));
+  return {...p,s:transform(p.s),q:transform(p.q),qa:p.qa?.map(transform)};
+}
+// END orientation
+function reviewOrientation(p){
+  const signature=s=>s.map(([y,x,c])=>c*400+y*19+x).sort((a,b)=>a-b).join();
+  const original=signature(p.s), start=Math.floor(Math.random()*7);
+  for(let offset=0;offset<7;offset++){
+    const t=1+(start+offset)%7;
+    if(signature(p.s.map(a=>orientPoint(a,t)))!==original)return t;
+  }
+  return 0;
+}
+function reviewOf(lv,i){ return S.review?.[lv]?.[i] || {}; }
+function reviewDue(rec){
+  const due = rec.second ? shiftDay(rec.second,7) : rec.first ? shiftDay(rec.first,3) : rec.miss ? shiftDay(rec.miss,1) : "";
+  // 在复盘里看过正解，当天重练不算独立答对。
+  return rec.seen && rec.seen >= due ? shiftDay(rec.seen,1) : due;
+}
+function wrongOf(lv, mastered=false){
+  return Object.keys(S.wrong[lv] || {}).map(Number).filter(i=>
+    Number.isInteger(i) && DATA[lv].p[i] && !!reviewOf(lv,i).done === mastered);
+}
+function resetReview(reason){
+  const rows = S.wrong[S.lv] ||= {};
+  if(!rows[curIdx] || (reason && reason!=="看答案")) rows[curIdx] = reason;
+  const rec = {miss:today(),errors:(reviewOf(S.lv,curIdx).errors || 0)+1};
+  if(firstError) rec.err = firstError;
+  (S.review[S.lv] ||= {})[curIdx] = rec;
+}
+function recordSolution(){
+  if(!S.wrong[S.lv]?.[curIdx]){
+    if(wrongThisQ >= 3) resetReview("试错 " + wrongThisQ + " 次");
+    return;
+  }
+  if(wrongThisQ) return; // 已在第一个有效错点重置，不能重复累计
+  const rec = reviewOf(S.lv,curIdx), day = today();
+  if(rec.done || day < reviewDue(rec)) return;
+  if(rec.second) rec.done = day;
+  else if(rec.first) rec.second = day;
+  else rec.first = day;
+  (S.review[S.lv] ||= {})[curIdx] = rec;
 }
 /** 每题的首答记录：[首答是否对(1/0/null未判), 累计错点, 首手耗时ms, 最近做对日期] */
 function qRec(lv, idx){
@@ -590,8 +670,7 @@ function firstStat(lv){
   return allN ? {rate: Math.round(okN/allN*100), okN, allN} : null;
 }
 /** 本轮要做哪些题号（0-based）：第 1 题到目标题。
- *  错题**不往这里插**——正式练习（定题数 / 定时）一律按题号走，
- *  错题统一在首页「错题集 → 重练这 N 道」处理。 */
+ *  到期复习有自己的队列，正题始终按题号走。 */
 function planList(i){
   const st = lvSt(i), g = goalOf(i, st.pass);
   const idx = []; for(let k=0;k<g;k++) idx.push(k);
@@ -781,7 +860,7 @@ function renderHome(){
     document.getElementById("rdInfo").textContent =
       g + " 题做完" +
       (fs2 ? " · 累计首答正确率 " + fs2.rate + "%" : "") +
-      " · 错题 " + wrongOf(S.lv).length + " 道";
+      " · 待复习 " + wrongOf(S.lv).length + " 道";
     document.getElementById("nextpass").textContent = st.pass >= 10
       ? "本级 10 轮已走完"
       : "进入第 " + (st.pass + 1) + " 轮（要做 " + goalOf(S.lv, st.pass + 1) + " 题）";
@@ -1262,13 +1341,15 @@ function blankProfile(){
   const st = S.st || {};
   return !Object.keys(st).some(k => Object.keys((st[k] || {}).done || {}).length);
 }
-function makePortable(withWrong, withMap){
+function makePortable(withWrong, withMap, withStudy=false){
   const t = (S.today && S.today.d === today()) ? S.today : {n:0, sec:0};
   const o = {v:3, kind:"portable", at:Date.now(), nm:cleanName(pname(PID)), created:S.created,
              lv:S.lv, mode:S.mode,
              dailyMode:S.dailyMode, dailyCount:S.dailyCount, dailyMin:S.dailyMin,
              t:[today(), t.n || 0, t.sec || 0, t.fo || 0, t.fa || 0, t.rn || 0, t.rs || 0],
              st:packSt(), retry:packIdx(S.retry)};
+  if(t.reviewN||t.reviewMs||t.skipReview) o.priority=[t.reviewN||0,t.reviewMs||0,!!t.skipReview];
+  if(withStudy) o.study=readStudy(S.study);
   // 精简码也带上补卡所需的近期打卡、月额度和训练目标。
   const recent=packMap(withMap ? MAP_MAX_DAYS : 8);
   if(recent) o[withMap ? "m" : "recent"]=recent;
@@ -1283,7 +1364,11 @@ function makePortable(withWrong, withMap){
   if(withWrong){
     const w = {};
     Object.keys(S.wrong || {}).forEach(k=>{
-      w[k] = Object.keys(S.wrong[k] || {}).map(Number).map(i=>[i, S.wrong[k][i]]);
+      w[k] = Object.keys(S.wrong[k] || {}).map(Number).map(i=>{
+        const row = [i, S.wrong[k][i]];
+        if(S.review?.[k]?.[i]) row.push(S.review[k][i]);
+        return row;
+      });
     });
     o.wrong = w;
   }
@@ -1362,21 +1447,33 @@ function applyPortable(o){
   S.dailyMin = clampMin(o.dailyMin);
   S.st = unpackSt(o.st || {});
   S.retry = unpackIdx(o.retry || {});
+  if(o.study) S.study=readStudy(o.study);
   if(o.wrong){
-    const w = {};
+    const w = {}, reviews = {};
     Object.keys(o.wrong).forEach(k=>{
+      if(!DATA[k]?.p) return;
       const v = o.wrong[k], m = {};
-      if(Array.isArray(v)) v.forEach(p=>{ if(Array.isArray(p)) m[p[0]] = p[1]; else m[p] = "气数"; });
+      if(Array.isArray(v)) v.forEach(p=>{
+        if(!Array.isArray(p)){ m[p] = "气数"; return; }
+        m[p[0]] = p[1];
+        if(p[2]) (reviews[k] ||= {})[p[0]] = p[2];
+      });
       else Object.assign(m, v);      // 旧格式
       w[k] = m;
     });
     S.wrong = w;
+    S.review = readReviews(w,reviews);
   }
   // 今天已练时间/题数：只认同一天的码，按 max 合并 —— 换设备能接着倒计时，重复扫码也不会虚增
   if(Array.isArray(o.t) && o.t[0] === today()){
     if(!S.today || S.today.d !== today()) S.today = freshToday();
     S.today.n   = Math.max((+S.today.n || 0), (+o.t[1] || 0));
     S.today.sec = Math.max((+S.today.sec || 0), (+o.t[2] || 0));
+    if(Array.isArray(o.priority)){
+      S.today.reviewN=Math.max(S.today.reviewN||0,Math.min(10,+o.priority[0]||0));
+      S.today.reviewMs=Math.max(S.today.reviewMs||0,Math.min(7200000,+o.priority[1]||0));
+      if(o.priority[2]===true)S.today.skipReview=true;
+    }
     // 今日首答：老进度码只有 3 位，没有就保持本机值
     if(o.t.length>=7){
       S.today.rn=Math.max(+S.today.rn || 0,+o.t[5] || 0);
@@ -1475,64 +1572,292 @@ async function handleIncomingHash(){
 window.GOTEST = { makePortable, applyPortable, encodeCode, decodeCode, importFromCode,
                   startCustom, startCountdown, addFiveMinutes };
 
-/* ---------- 错题集 ---------- */
-function renderWrong(){
-  const idxs = wrongOf(S.lv);
-  const btn = document.getElementById("wrongBtn");
-  if(btn){
-    btn.textContent = idxs.length + " 道";
-    // 有错题时徽标变实心红（首页一眼能看出"还有 N 道没清"），0 道时退回灰色描边
-    btn.classList.toggle("has", idxs.length > 0);
+/* 学习分析。每次作答只写一条，在首错或全对时落盘，避免多次试错放大错误率。
+   [级别,题号,来源(0 正题/1 到期/2 其他),是否错,...原题坐标下的首次错点] */
+function validError(problem,err){
+  if(err.length!==4 || !err.every(Number.isInteger)) return false;
+  const [line,n,y,x]=err;
+  return !!answerLines(problem)[line]?.[n] && n%2===0 && inBoard(y,x);
+}
+function readStudy(data){
+  const result={}, day=today(), first=shiftDay(day,-89);
+  for(const [d,rows] of Object.entries(data || {})){
+    if(!validDay(d) || d<first || d>day || !Array.isArray(rows))continue;
+    result[d]=rows.filter(r=>{
+      if(!Array.isArray(r) || !r.every(Number.isInteger))return false;
+      const [lv,i,kind,bad,...err]=r, problem=DATA[lv]?.p[i];
+      return problem && [0,1,2].includes(kind) && [0,1].includes(bad) &&
+        (!err.length || (bad && validError(problem,err)));
+    });
   }
-  // 错题是按「档」分开放的（题目编号只在档内唯一），标题必须写明是哪一档，
-  // 否则很容易误以为是全部级别的错题。
-  const title = document.getElementById("wrongTitle");
-  if(title) title.textContent = "错题集 · " + DATA[S.lv].lb;
+  return result;
+}
+function rememberAttempt(failed){
+  if(attemptLogged || !DATA[S.lv]?.p[curIdx])return;
+  attemptLogged=true;
+  const day=today();
+  if(!S.study?.[day]){
+    S.study=readStudy(S.study);
+    S.study[day]=[];
+  }
+  S.study[day].push([S.lv,curIdx,attemptKind,Number(failed),...(firstError || [])]);
+}
+function typeName(p){
+  if(p.t.includes("死活")) return p.t.endsWith("杀") ? "杀棋" : "做活";
+  return p.t.split("：")[0];
+}
+function topicFor(lv,i){
+  return DATA[lv].topics?.[i] || {tags:[],status:"仅有原始题型"};
+}
+function studyRows(lv,days){
+  const day=today(), first=shiftDay(day,1-days);
+  const rows=new Map();
+  function item(i){
+    if(!rows.has(i))rows.set(i,{i,bad:null,repeat:0,failed:0,dates:[],err:null});
+    return rows.get(i);
+  }
+  for(const d of Object.keys(S.study||{}).sort()){
+    if(d<first || d>day)continue;
+    for(const [level,i,kind,bad,...err] of S.study[d]){
+      if(level!==lv)continue;
+      const r=item(i);
+      if(kind===0 && r.bad===null) r.bad=bad;
+      if(kind===1){ r.repeat++; r.failed+=bad; }
+      if(bad){
+        if(!r.dates.includes(d))r.dates.push(d);
+        if(err.length)r.err=err;
+      }
+    }
+  }
+  for(const i of [...wrongOf(lv),...wrongOf(lv,true)])item(i);
+  return [...rows.values()];
+}
+function studySummary(lv,days,byType){
+  const rows=studyRows(lv,days);
+  const empty=label=>({label,total:0,bad:0,repeat:0,failed:0,done:0,book:0,items:[]});
+  const all=empty("全部"), groups=new Map();
+  function include(g,r){
+    if(r.bad!==null){ g.total++;g.bad+=r.bad; }
+    g.repeat+=r.repeat; g.failed+=r.failed;
+    if(S.wrong[lv]?.[r.i]){
+      g.book++; if(reviewOf(lv,r.i).done)g.done++;
+    }
+    g.items.push(r);
+  }
+  for(const r of rows){
+    include(all,r);
+    const tags=byType?[typeName(DATA[lv].p[r.i])]:topicFor(lv,r.i).tags;
+    for(const tag of new Set(tags)){
+      if(!groups.has(tag))groups.set(tag,empty(tag));
+      include(groups.get(tag),r);
+    }
+  }
+  const rate=g=>g.total>=10 ? g.bad/g.total : -1;
+  const sorted=[...groups.values()].sort((a,b)=>rate(b)-rate(a)||b.bad-a.bad||b.total-a.total||b.book-a.book);
+  return {all,sorted};
+}
+function fraction(bad,total){
+  return total ? Math.round(bad/total*100)+"%" : "—";
+}
+function openStudy(){
+  const dlg=document.getElementById("topicDialog"),lv=S.lv;
+  let days=30, byType=false;
+  document.getElementById("topicTitle").textContent="学习分析 · "+DATA[lv].lb;
+  const summary=document.getElementById("topicSummary"),table=document.getElementById("topicTable");
+  const switches={weekView:()=>days=7,monthView:()=>days=30,byType:()=>byType=true,bySkill:()=>byType=false};
+  function render(){
+    const {all,sorted}=studySummary(lv,days,byType);
+    for(const [id,selected] of Object.entries({weekView:days===7,monthView:days===30,byType,bySkill:!byType})){
+      document.getElementById(id).classList.toggle("on",selected);
+    }
+    const top=sorted.find(g=>g.total>=10 && g.bad>=3 && g.bad/g.total>all.bad/all.total);
+    const repeat=all.items.filter(r=>r.dates.length>=3).length;
+    const guidance=top ? "涉及「"+top.label+"」的 "+top.total+" 道正题里，有 "+top.bad+
+      " 道出错，错误率 "+fraction(top.bad,top.total)+"，高于本档整体 "+fraction(all.bad,all.total)+"。"
+      : sorted.some(g=>g.total>=10) ? "暂未发现明显集中的错误。" : "同类正题达到 10 道后，再比较错误率。";
+    summary.textContent=guidance+(repeat ? " 有 "+repeat+" 道题在不同日期错了至少 3 次，可在「全部」中查看。" : "");
+    const cell=(n,d)=>d ? '<b>'+fraction(n,d)+'</b><small>'+n+' / '+d+'</small>' : '—';
+    const list=[all,...sorted];
+    let html='<div class="topicRow topicHead"><span>'+(byType?'题型':'知识点')+'</span><span>错误率</span><span>到期再错</span><span>已掌握</span></div>';
+    list.forEach((g,k)=>{
+      html+='<button class="topicRow" data-group="'+k+'" aria-expanded="false"><strong>'+esc(g.label)+
+        ' ›</strong><span>'+cell(g.bad,g.total)+'</span><span>'+cell(g.failed,g.repeat)+'</span><span>'+
+        (g.book ? g.done+' / '+g.book : '—')+'</span></button><div class="topicExamples hide"></div>';
+    });
+    table.innerHTML=html;
+    for(const b of table.querySelectorAll("[data-group]")){
+      b.onclick=()=>{
+        const box=b.nextElementSibling, g=list[+b.dataset.group];
+        const open=box.classList.contains("hide");
+        box.classList.toggle("hide",!open);
+        b.setAttribute("aria-expanded",String(open));
+        if(!open)return;
+        const items=g.items.filter(r=>r.dates.length || S.wrong[lv]?.[r.i]).sort((a,b)=>
+          b.dates.length-a.dates.length || b.failed-a.failed || a.i-b.i);
+        const withPoint=items.filter(r=>r.err);
+        const later=withPoint.filter(r=>r.err[1]>0);
+        const hint=withPoint.length>=3 ? '<p class="hint">有错点的 '+withPoint.length+' 道题中，'+
+          (withPoint.length-later.length)+' 道错在第一手，'+later.length+' 道错在后续。每题取最近一次错误。</p>' : "";
+        box.innerHTML=items.length ? hint+items.map(r=>{
+          const rec=reviewOf(lv,r.i);
+          const note=r.dates.length ? r.dates.length+" 天出错" : "历史错题";
+          return '<button data-example="'+r.i+'">第 '+(r.i+1)+' 题 · '+note+
+            (rec.done?" · 已掌握":"")+'<b>复盘 ›</b></button>';
+        }).join("") : '<p class="hint">本组暂无错题</p>';
+        for(const item of box.querySelectorAll("[data-example]")){
+          item.onclick=()=>{
+            const r=items.find(r=>r.i===+item.dataset.example);
+            openReview(r.i,false,false,r.err);
+          };
+        }
+      };
+    }
+    if(!sorted.length)table.insertAdjacentHTML("beforeend",'<p class="hint">暂无可分组的记录。可以切换到题型，或做几道正题后再来看看。</p>');
+  }
+  for(const [id,action] of Object.entries(switches))document.getElementById(id).onclick=()=>{action();render();};
+  document.getElementById("topicClose").onclick=()=>dlg.close();
+  render();dlg.showModal();
+}
+document.getElementById("topicsOpen").onclick=openStudy;
+/* ---------- 错题集 ---------- */
+function renderWrong(archive=false, expanded=false){
+  const lv = S.lv, day = today(), pending = wrongOf(lv), done = wrongOf(lv,true);
+  const due = i=>reviewDue(reviewOf(lv,i));
+  pending.sort((a,b)=>due(a).localeCompare(due(b)) || a-b);
+  done.sort((a,b)=>reviewOf(lv,b).done.localeCompare(reviewOf(lv,a).done) || a-b);
+  const ready = pending.filter(i=>due(i)<=day);
+  const total = pending.length + done.length;
+  const btn = document.getElementById("wrongBtn");
+  btn.textContent = total + " 道";
+  btn.classList.toggle("has", ready.length>0);
+  document.getElementById("wrongTitle").textContent = "错题集 · " + DATA[lv].lb;
+  const summary = document.getElementById("wrongSummary");
+  const late=ready.filter(i=>due(i) && due(i)<day).length;
+  summary.textContent = total ? "今日待练 " + ready.length + (late?"（含逾期 "+late+"）":"") + " · 未到期 " +
+    (pending.length-ready.length) + " · 已掌握 " + done.length : "";
   const box = document.getElementById("wrongList");
-  if(!box) return;
-  if(!idxs.length){
-    box.innerHTML = '<div class="emptyLine">这一档还没有错题</div>';
+  if(!total){
+    box.innerHTML = '<div class="emptyLine">看过答案或试错 3 次以上才做对的题会收在这里</div>';
     return;
   }
-  const reasons = S.wrong[S.lv] || {};
-  // 默认只摊开 5 道，其余折叠（24 道全铺开会把首页顶到看不见底）。
-  const COLLAPSE = 5;
-  let html = '<div class="wlist" id="wlist">';
-  idxs.slice(0, 200).forEach(i=>{
-    html += '<div class="wrow"><span class="wn">第 ' + (i+1) + ' 题</span>' +
-            '<span class="wr">' + esc(reasons[i] || "未记原因") + '</span></div>';
-  });
-  html += '</div>';
-  if(idxs.length > COLLAPSE){
-    html += '<button class="wmore" id="wmore">展开全部 ' + idxs.length + ' 道</button>';
+  archive = !pending.length || (archive && !!done.length);
+  const list = archive ? done : pending;
+  const batch = archive ? done : ready.length ? ready : pending;
+  const label = archive ? "重练已掌握" : ready.length ? "重练这" : "提前练";
+  let html = '<div class="wact"><button id="wPending" class="chip' + (archive?'':' on') +
+    '" ' + (pending.length?'':'disabled') + '>待复习 ' + pending.length +
+    '</button><button id="wDone" class="chip' + (archive?' on':'') +
+    '" ' + (done.length?'':'disabled') + '>已掌握 ' + done.length + '</button></div>';
+  html += '<button class="wbatch" id="practiceWrong">' + label + ' ' + batch.length + ' 道' +
+    (!archive && ready.length && ready.length<pending.length ? '（今日到期）' : '') + '</button>';
+  html += '<div class="wlist' + (expanded?' open':'') + '" id="wlist">';
+  for(const i of list){
+    const rec = reviewOf(lv,i);
+    const when = archive ? rec.done.slice(5) + " 已掌握" :
+      (rec.second ? "2/3" : rec.first ? "1/3" : "0/3") + " · " + (due(i)<=day ? "今天练" : due(i).slice(5)+" 再练");
+    html += '<div class="wrow"><div class="wr"><strong>第 ' + (i+1) + ' 题</strong> ' +
+      esc(S.wrong[lv][i]) + '<small>' + when + '</small></div>' +
+      '<button class="chip" data-review="' + i + '">复盘</button>' +
+      '<button class="chip" data-retry="' + i + '">重练</button></div>';
   }
-  if(idxs.length > 200) html += '<div class="emptyLine">…另有 ' + (idxs.length-200) + ' 道未显示</div>';
-  html += '<div class="wact"><button class="chip" id="practiceWrong">重练这 ' + idxs.length + ' 道</button>' +
-          '<button class="chip" id="clearWrong">清空本档</button></div>';
+  html += '</div>';
+  const moreLabel = '展开全部 ' + list.length + ' 道';
+  if(list.length>5) html += '<button class="wmore" id="wmore">' + (expanded?'收起':moreLabel) + '</button>';
+  html += '<button class="wmore" id="clearWrong">清空本档错题记录</button>';
   box.innerHTML = html;
-
-  const more = document.getElementById("wmore");
-  if(more){
+  document.getElementById("wPending").onclick = ()=>renderWrong(false);
+  document.getElementById("wDone").onclick = ()=>renderWrong(true);
+  if(list.length>5){
+    const more = document.getElementById("wmore");
     more.onclick = ()=>{
-      const open = document.getElementById("wlist").classList.toggle("open");
-      more.textContent = open ? "收起" : ("展开全部 " + idxs.length + " 道");
+      expanded = !expanded;
+      document.getElementById("wlist").classList.toggle("open",expanded);
+      more.textContent = expanded ? "收起" : moreLabel;
     };
   }
-
-  document.getElementById("practiceWrong").onclick = ()=>{
-    const list = wrongOf(S.lv).slice();
-    if(!list.length) return;
-    box.classList.add("hide");
-    startCustom(list);
-  };
+  document.getElementById("practiceWrong").onclick = ()=>startCustom(batch);
+  box.querySelectorAll("[data-retry]").forEach(b=>b.onclick = ()=>startCustom([+b.dataset.retry]));
+  box.querySelectorAll("[data-review]").forEach(b=>b.onclick = ()=>openReview(+b.dataset.review,archive,expanded));
   document.getElementById("clearWrong").onclick = ()=>{
-    if(!confirm("清空 " + DATA[S.lv].lb + " 的错题记录？\n只清错题清单，不影响已完成进度。")) return;
-    S.wrong[S.lv] = {}; S.retry[S.lv] = {};
+    if(!confirm("清空 " + DATA[lv].lb + " 的全部 " + total + " 道错题？\n包括已掌握的题和复习进度，清空后无法恢复。正题进度与最近 90 天的学习分析保留。")) return;
+    S.wrong[lv] = {}; S.review[lv] = {}; S.retry[lv] = {};
     save(); renderHome();
   };
 }
+
+function openReview(i,archive,expanded,exampleError){
+  const lv = S.lv, problem = DATA[lv].p[i], rec = reviewOf(lv,i);
+  const lines=answerLines(problem), err=exampleError || rec.err;
+  let branch=err?.[0] || 0, line=lines[branch];
+  const topic=topicFor(lv,i);
+  document.getElementById("reviewTopics").textContent=topic.tags.length ?
+    topic.tags.join(" · ") : topic.status+" · 暂无确定的细分类";
+  const history=[];
+  for(const d of Object.keys(S.study||{}).sort().reverse()){
+    const attempts=S.study[d].filter(r=>r[0]===lv && r[1]===i);
+    if(attempts.length)history.push(d+"  "+attempts.map(r=>(r[2]===1?"到期复习":r[2]===2?"加练":"正题")+
+      (r[3]?(r.length===8?"第 "+(1+r[5]/2)+" 手错":"未独立完成"):"全对")).join("、"));
+  }
+  document.getElementById("reviewHistory").textContent=history.slice(0,10).join("\n");
+  const dialog = document.getElementById("reviewDialog"), svg = document.getElementById("reviewBoard");
+  const prev = document.getElementById("reviewPrev"), next = document.getElementById("reviewNext");
+  document.getElementById("reviewTitle").textContent = "第 " + (i+1) + " 题 · 复盘";
+  document.getElementById("reviewGoal").textContent = [problem.t, S.wrong[lv]?.[i], rec.miss && "最近出错 " + rec.miss].filter(Boolean).join(" · ");
+  document.getElementById("reviewNote").textContent =
+    (err ? "红叉标出上次首次走错的位置。" : "这题没有保存错点。") +
+    (lines.length>1 ? "可以切换正解分支。" : "") +
+    (rec.done ? "复盘不改变掌握状态。" : "看过正解后，今天重练不计过关。");
+  let n = 0;
+  function showStep(){
+    const moves = line.slice(0,n).map(([r,c],k)=>[r,c,1+k%2]);
+    const {board,capLog} = playBoard(problem,moves);
+    const {cell,pad,c0,r0} = renderBoard(svg,problem,board);
+    const atError = err && err[0]===branch && err[1]===n;
+    let status = n ? "第 " + n + "/" + line.length + " 手 · " + (n%2?"黑":"白") +
+      (capLog[n-1] ? "提 " + capLog[n-1] + " 子" : "落子") : "原题 · 黑先";
+    if(n){
+      const [r,c] = line[n-1];
+      svg.innerHTML += '<circle cx="' + (pad+(c-c0)*cell) + '" cy="' + (pad+(r-r0)*cell) +
+        '" r="' + cell*.17 + '" fill="none" stroke="' + (n%2?'white':'black') + '" stroke-width="2"/>';
+    }
+    if(atError){
+      const x=pad+(err[3]-c0)*cell, y=pad+(err[2]-r0)*cell, d=cell*.27;
+      svg.innerHTML += '<path d="M' + (x-d)+' '+(y-d)+'l'+2*d+' '+2*d+'m0 '+(-2*d)+'l'+(-2*d)+' '+2*d +
+        '" stroke="#b21e12" stroke-width="4" stroke-linecap="round"/>';
+      status += " · 红叉是错点";
+    }
+    document.getElementById("reviewStep").textContent = status;
+    document.getElementById("reviewFacts").textContent=topic.tags.flatMap((t,k)=>{
+      if(topic.at[branch][k]!==n-1)return [];
+      return [branch===0 ? t+" · "+topic.proof[k] : "本手涉及"+t];
+    }).join("\n");
+    prev.disabled = n===0; next.disabled = n===line.length;
+    next.textContent = next.disabled ? "已走完" : atError || !n ? "看正解" : "下一手";
+  }
+  const selector=document.getElementById("reviewBranch");
+  selector.classList.toggle("hide",lines.length<2);
+  selector.innerHTML=lines.map((q,k)=>'<option value="'+k+'">解法 '+(k+1)+' · '+q.length+' 手'+
+    (k===err?.[0]?'（上次错点）':'')+'</option>').join("");
+  selector.value=String(branch);
+  selector.onchange=()=>{branch=+selector.value;line=lines[branch];n=0;showStep();};
+  prev.onclick = ()=>{ if(n){ n--; showStep(); } };
+  next.onclick = ()=>{
+    if(n>=line.length) return;
+    if(S.wrong[lv]?.[i] && !rec.done && rec.seen!==today()){
+      rec.seen = today();
+      (S.review[lv] ||= {})[i] = rec;
+      save();
+      renderWrong(archive,expanded);
+    }
+    n++; showStep();
+  };
+  document.getElementById("reviewClose").onclick = ()=>dialog.close();
+  showStep();
+  dialog.showModal();
+}
 /** 不按每日额度、只把给定题号刷一遍（错题重练用）。做对仍算完成。 */
 function startCustom(list){
+  clearPriority();
   SFX.unlock();
   ok = 0; bad = 0; sessN = 0; timeUp = false; requeued = {}; stopTimer();
   customMode = true; clearSess();   // 重练不留旧快照，也别让下次正常练习恢复成重练队列
@@ -1622,6 +1947,7 @@ async function importFromCode(code){
   if(Array.isArray(o.t) && o.t[0] === today() && ((+o.t[1] || 0) > 0 || (+o.t[2] || 0) > 0))
     bits.push("今天已练 " + Math.round((+o.t[2] || 0)/60) + " 分钟");
   if(o.m) bits.push("活跃地图");
+  if(o.study) bits.push("近 90 天学习分析（覆盖本机记录）");
   if(o.makeups || o.makeupTasks) bits.push("补卡额度和进度");
   const tail = bits.length ? bits.join("、") + "会一起带过来；首答记录保留本机，确定吗？"
                            : "首答记录保留本机，确定吗？";
@@ -1664,6 +1990,24 @@ document.getElementById("undoImport").onclick = ()=>{
   alert("已撤销导入，进度恢复到导入前");
 };
 
+document.getElementById("saveStudy").onclick = async ()=>{
+  const a=document.createElement("a");
+  const code=await encodeCode(makePortable(true,true,true));
+  a.href=URL.createObjectURL(new Blob([code],{type:"text/plain"}));
+  a.download="围棋学习记录-"+today()+".txt";
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+};
+document.getElementById("loadStudy").onchange=async e=>{
+  const file=e.target.files[0];
+  if(!file)return;
+  e.target.value="";
+  try{
+    if(file.size>8000000)throw new Error("文件过大");
+    const msg=await importFromCode(await file.text());
+    if(msg)alert(msg);
+  }catch(err){alert("无法导入学习记录，请选择刷题器导出的备份文件。");}
+};
 document.getElementById("mkCode").onclick = async ()=>{
   const hint = document.getElementById("codeResult");
   try{
@@ -1683,7 +2027,7 @@ document.getElementById("mkCode").onclick = async ()=>{
       const why = String(r).replace(/^fail:/, "");
       const full = /overflow|too (long|big)|length/i.test(why);
       hint.textContent = full
-        ? "这张码太大了，画不下（取消勾选「错题记录」「活跃地图」会短很多，再点一次）"
+        ? "这张码太大了，请用「导出学习记录」换机，或取消勾选「错题记录」「活跃地图」后再试。"
         : "二维码生成失败：" + why + "。刷新页面再试一次。";
     }
   }catch(e){ hint.textContent = "生成失败：" + (e.message || e); }
@@ -1943,6 +2287,44 @@ let autoTimer = null;                              // 答对后自动进下一�
 let lockUntil = 0, coolTimer = null;               // 答错后的棋盘冷却：期间点击直接忽略，把「错了就立刻换点再试」的反射打断
 let t0 = 0, firstJudged = false, sessN = 0, requeued = {};
 let wrongThisQ = 0;   // 本题这一遍错了几次（进下一题归零）。错到 3 次才做对，基本是试出来的，要收进错题集
+let firstError = null; // 这次首次走错时的正解分支、已走手数、错点行列
+let orientation=0, isRecordedMiss=false, attemptLogged=false, attemptKind=0;
+let priority=null; // 独立于正题的队列，不把到期题写入正题续练快照
+function clearPriority(){
+  if(priority) document.getElementById("phead").textContent=priority.heading;
+  priority=null;
+  document.getElementById("skipReview").classList.add("hide");
+}
+function reviewLimit(){
+  return S.dailyMode==="count" ? Math.min(10,Math.floor(S.dailyCount/3)) : 10;
+}
+function priorityLeft(){
+  if(S.today.skipReview || (S.dailyMode==="time" && (S.today.reviewMs||0)>=S.dailyMin*20000)) return 0;
+  return Math.max(0,reviewLimit()-(S.today.reviewN||0));
+}
+function dueReviews(){
+  const rec=i=>reviewOf(S.lv,i), due=i=>reviewDue(rec(i)),day=today();
+  return wrongOf(S.lv).filter(i=>due(i)<=day).sort((a,b)=>
+    due(a).localeCompare(due(b)) || (rec(b).errors||0)-(rec(a).errors||0) || a-b);
+}
+function beginPriority(snap){
+  if(!queue.length || makeupDay || (snap && !snap.priority) || !priorityLeft()) return;
+  const batch=dueReviews().slice(0,priorityLeft());
+  if(!batch.length)return;
+  priority={batch,heading:document.getElementById("phead").textContent};
+  document.getElementById("skipReview").classList.remove("hide");
+}
+function finishPriorityItem(){
+  if(!priority)return;
+  S.today.reviewN=(S.today.reviewN||0)+1;
+  queue=queue.filter(i=>i!==curIdx);
+}
+document.getElementById("skipReview").onclick=()=>{
+  if(!priority || !practiceAction())return;
+  S.today.skipReview=true;
+  save();
+  nextQ();
+};
 let customMode = false;                            // 当前是不是错题重练（快照要打标记，别被正常练习恢复）
 let lastCapCount = 0;                              // 最后一手吃了几子（吃子那手多留时间看清棋形）
 
@@ -2044,6 +2426,7 @@ function settleSec(){
     makeupRow().ms+=Math.min(room,active);
     return;
   }
+  if(priority) S.today.reviewMs=(S.today.reviewMs||0)+d;
   secCarry += d;
   const add = Math.floor(secCarry / 1000);
   if(add){ sessSec += add; secCarry -= add * 1000; }
@@ -2085,9 +2468,9 @@ function saveSess(){
   // 那 1 分钟是恢复路径的下限兜底，看着像"设置被改成了 1 分钟"。
   if(timeUp) return;
   // 正在做最后一题也要存剩余时间，但已经答完不能再恢复。
-  if(!queue.length && ((!sessLast && !paused) || answered || lvSt(S.lv).done[curIdx])) return;
+  if(!priority && !queue.length && ((!sessLast && !paused) || answered || lvSt(S.lv).done[curIdx])) return;
   S.sess = { day: today(), at: Date.now(), lv: S.lv, pass: lvSt(S.lv).pass, mode: S.dailyMode,
-             left: remaining, queue: queue.slice(), cur: curIdx,
+             left: remaining, queue: queue.slice(), cur: priority ? null : curIdx, priority:!!priority,
              // ok/bad 要分开存：只存 sessN 的话，恢复时会把"本次做题数"当成"本次对"，
              // 一题错两次再做对，也会显示成 对 1 错 0。
              done: sessN, ok: ok, bad: bad, sec: sessSec, custom: customMode };
@@ -2130,7 +2513,7 @@ function tick(){
   document.getElementById("clock").textContent =
       remaining > 0 ? ("剩余 " + m + ":" + String(s).padStart(2,"0")) : "0:00";
   if(remaining <= 0 && !timeUp){
-    timeUp = true; running = false; stopTimer(); stopSecClock(); queue = []; endSession(); clearSess(); SFX.timeup();
+    timeUp = true; running = false; stopTimer(); stopSecClock(); clearPriority(); queue = []; endSession(); clearSess(); SFX.timeup();
     S.roundBase = S.today.sec || 0;   // 本轮到此为止，下次再开始是新一轮
     save();
     flashBoard("时间到", "点返回看进度 · 或再来 5 分钟");
@@ -2231,6 +2614,7 @@ function resumeSession(){
 document.getElementById("start").onclick = ()=>startPractice();
 function startPractice(){
   if(!currentCopy()) return;
+  clearPriority();
   if(S.today.d!==today()){ S.today=freshToday(); S.roundBase=0; save(); }
   SFX.unlock();
   const st = lvSt(S.lv);
@@ -2315,6 +2699,7 @@ function startPractice(){
       // 若照抄设置里的 15，用户会以为"明明 15 分钟怎么 5 分钟就结束"。
       (S.dailyMode==="free" ? "自由" : (S.dailyMode==="count" ? queue.length+" 题" : Number.isInteger(roundMin) ? roundMin+" 分钟" : duration(Math.round(roundMin*60000)))) +
       (snap ? " · 接着上次" : "");
+  beginPriority(snap);
   document.getElementById("home").classList.add("hide");
   document.getElementById("play").classList.remove("hide");
   nextQ();
@@ -2323,6 +2708,7 @@ document.getElementById("quit").onclick = leavePractice;
 function leavePractice(){
   clearTimeout(autoTimer); autoTimer = null;
   stopTimer(); stopSecClock();
+  clearPriority();
   let result=null;
   if(makeupDay) result=finishMakeup();
   else { endSession(); clearSess(); }
@@ -2367,7 +2753,21 @@ function nextQ(){
               document.getElementById("fb").textContent="时间到，点右上「返回」看今天的进度"; return; }
   // 旧存档 / 换设备导入的错题号可能超出当前题库，逐条跳过，别让 cur 变成 undefined 崩掉整页
   let idx = null;
-  while(queue.length){
+  if(priority){
+    settleSec();
+    if(priorityLeft() && priority.batch.length){
+      idx=priority.batch.shift();
+      document.getElementById("phead").textContent="优先复习 · 剩 "+(priority.batch.length+1)+" 道";
+    }else{
+      clearPriority();
+      if(S.dailyMode==="count"){
+        const left=S.dailyCount-(S.today.n%S.dailyCount);
+        queue=queue.slice(0,left);
+        document.getElementById("phead").textContent=DATA[S.lv].lb+" · 正题 "+queue.length+" 道";
+      }
+    }
+  }
+  while(idx===null && queue.length){
     const k = queue.shift();
     if(Number.isInteger(k) && k >= 0 && k < DATA[S.lv].p.length){ idx = k; break; }
   }
@@ -2404,10 +2804,12 @@ function nextQ(){
       customMode = false;
       const nrB = document.getElementById("nextRound");
       if(nrB) nrB.classList.add("hide");
-      const leftW = wrongOf(S.lv).length;
+      const pending = wrongOf(S.lv);
+      const due = pending.filter(i=>reviewDue(reviewOf(S.lv,i))<=today()).length;
       document.getElementById("fb").className = "fb ok";
       document.getElementById("fb").textContent = "错题重练做完啦 · 点右上「返回」接着做正题";
-      flashBoard("重练完成", leftW ? "还剩 " + leftW + " 道没掌握，可再重练一次" : "错题已全部掌握", "ok");
+      flashBoard("重练完成", due ? "今天还有 " + due + " 道待复习" :
+        pending.length ? "本档还有 " + pending.length + " 道等下次复习" : "可在「已掌握」里复盘", "ok");
       return;
     }
     const stDone = lvSt(S.lv);
@@ -2445,10 +2847,16 @@ function nextQ(){
   const nrHide = document.getElementById("nextRound");
   if(nrHide) nrHide.classList.add("hide");
   wrongThisQ = 0;
-  cur = DATA[S.lv].p[idx]; curIdx = idx; answered = false; step = 0; placed = [];
+  firstError = null;
+  const source=DATA[S.lv].p[idx], rec=reviewOf(S.lv,idx);
+  const due=!!S.wrong[S.lv]?.[idx] && !rec.done && reviewDue(rec)<=today();
+  attemptKind=due ? 1 : customMode || priority ? 2 : 0;
+  orientation=due && rec.first ? reviewOrientation(source) : 0;
+  isRecordedMiss=attemptLogged=false;
+  cur = orientProblem(source,orientation); curIdx = idx; answered = false; step = 0; placed = [];
   // 候选线路跨手保持：原题库用 (20,20) 分隔的是同一棵解答树上的分支，
   // 分叉点几乎都在黑手，白棋应手在分叉前一致；不能每手重新去 qa 里取第一个命中项
-  alive = (cur.qa && cur.qa.length) ? cur.qa.slice() : [cur.q || []];
+  alive = answerLines(cur).slice();
   firstJudged = false; t0 = Date.now(); lastCapCount = 0;
   document.getElementById("iq").textContent = "第 " + (idx+1) + " 题";
   document.getElementById("ir").textContent = ok;
@@ -2465,7 +2873,6 @@ function nextQ(){
  * 旧版只是把「初始棋子 + 已落子」照单全画，被吃的子一直留在盘上，孩子看到的是错棋形。
  * 这里按落子顺序重建盘面，每手之后按围棋规则提掉无气的对方棋块。
  * 初始盘面原样保留（那就是题面），只处理落子带来的变化；答案序列经全库校验无自杀手。 */
-const NB = 19, DIRS = [[-1,0],[1,0],[0,-1],[0,1]];
 function inBoard(r,c){ return r>=0 && r<NB && c>=0 && c<NB; }
 /** 找 (r,c) 所在同色棋块，返回棋子坐标列表和气的数目 */
 function groupInfo(b, r, c, col){
@@ -2499,11 +2906,11 @@ function captureAfter(b, r, c, col){
   return n;
 }
 /** 由题面 + 已落子序列重建当前盘面；capLog[i] 记第 i 手提掉了几子 */
-function playBoard(){
+function playBoard(problem=cur, moves=placed){
   const b = Array.from({length:NB}, ()=>new Array(NB).fill(0));
-  (cur.s || []).forEach(p=>{ if(inBoard(p[0],p[1])) b[p[0]][p[1]] = p[2]; });
+  (problem.s || []).forEach(p=>{ if(inBoard(p[0],p[1])) b[p[0]][p[1]] = p[2]; });
   const capLog = [];
-  (placed || []).forEach(p=>{
+  (moves || []).forEach(p=>{
     if(!inBoard(p[0],p[1])){ capLog.push(0); return; }
     b[p[0]][p[1]] = p[2];
     capLog.push(captureAfter(b, p[0], p[1], p[2]));
@@ -2515,7 +2922,16 @@ function playBoard(){
 function draw(from){
   const pb = playBoard(), board = pb.board;
   const caps = pb.capLog.slice(Math.max(0, from || 0)).reduce((a,b)=>a+b, 0);
-  const s = cur.s, svg = document.getElementById("svg");
+  const svg = document.getElementById("svg");
+  const area = renderBoard(svg,cur,board);
+  cell = area.cell; ox = oy = area.pad;
+  svg.onclick = onTap;
+  svg._c0 = area.c0; svg._r0 = area.r0;
+  return caps;
+}
+// 复盘与实战共用提子和绘图，复盘不改变做题时的棋盘、点击坐标和计时。
+function renderBoard(svg,cur,board){
+  const s = cur.s;
   let r0 = 18, r1 = 0, c0 = 18, c1 = 0;
   s.forEach(p=>{ r0=Math.min(r0,p[0]); r1=Math.max(r1,p[0]); c0=Math.min(c0,p[1]); c1=Math.max(c1,p[1]); });
   if(cur.q) cur.q.forEach(p=>{ r0=Math.min(r0,p[0]); r1=Math.max(r1,p[0]); c0=Math.min(c0,p[1]); c1=Math.max(c1,p[1]); });
@@ -2528,10 +2944,9 @@ function draw(from){
   c0 = Math.min(Math.max(0, mc - Math.floor(needW/2)), 19-needW); c1 = c0 + needW - 1;
   r0 = Math.min(Math.max(0, mr - Math.floor(needH/2)), 19-needH); r1 = r0 + needH - 1;
   const w = c1-c0+1, h = r1-r0+1;
-  cell = Math.max(20, Math.min(32, Math.floor(Math.min(430/w, 430/h))));
+  const cell = Math.max(20, Math.min(32, Math.floor(Math.min(430/w, 430/h))));
   const PAD = Math.round(cell*0.78);
   const W = (w-1)*cell + PAD*2, H = (h-1)*cell + PAD*2;
-  ox = PAD; oy = PAD;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   let g = `<rect width="${W}" height="${H}" fill="#e8c879" rx="6"/>`;
   for(let i=0;i<w;i++) g += `<line x1="${PAD+i*cell}" y1="${PAD}" x2="${PAD+i*cell}" y2="${PAD+(h-1)*cell}" stroke="#7a5a2a" stroke-width="1"/>`;
@@ -2545,11 +2960,9 @@ function draw(from){
       : `<circle cx="${x}" cy="${y}" r="${rad}" fill="#fbfbfb" stroke="#333" stroke-width="1"/>`;
   }
   // 错点/正解标记放在棋子之上，一定看得见
-  g += `<g id="marks"></g>`;
+  if(svg.id==="svg") g += '<g id="marks"></g>';
   svg.innerHTML = g;
-  svg.onclick = onTap;
-  svg._c0 = c0; svg._r0 = r0;
-  return caps;
+  return {cell,pad:PAD,c0,r0};
 }
 function solved(capText){
   answered = true; ok++; sessN++; SFX.ok();
@@ -2559,23 +2972,12 @@ function solved(capText){
   const r = qRec(S.lv, curIdx);
   r[3] = today();
   if(S.retry[S.lv]) delete S.retry[S.lv][curIdx];
-  // 错 3 次以上才做对＝基本是试出来的，做对也收进错题集、稍后重练一遍。
-  // 不覆盖已有的具体错因（原来选过"气数"就还是"气数"），只补"试错 N 次"。
-  if(wrongThisQ >= 3){
-    if(!S.wrong[S.lv]) S.wrong[S.lv] = {};
-    if(!S.wrong[S.lv][curIdx]) S.wrong[S.lv][curIdx] = "试错 " + wrongThisQ + " 次";
-    // 不再写 S.retry：正式练习不插错题，这题只记进错题集，由「重练」入口处理。
-  }
-  // 重做时整题一次没错 → 这题算真会了，从错题集移除。
-  // 判据只用 wrongThisQ：它为 0 就蕴含"第一手就点对了"（任何一次错都会让它 +1）。
-  // 绝不能用 qRec[0]——那是历史首答，只写一次，第一次做错过就永远是 0，
-  // 错题集就再也清不掉了（曾导致重练 25 道全做对也只减少 1 道）。
-  if(S.wrong[S.lv] && S.wrong[S.lv][curIdx] && wrongThisQ === 0){
-    delete S.wrong[S.lv][curIdx];
-  }
+  rememberAttempt(wrongThisQ>0);
+  recordSolution();
+  finishPriorityItem();
   markDone();
   if(!makeupDay && !customMode && S.dailyMode==="count" && S.today.n%S.dailyCount===0){
-    queue=[]; S.sess=null;
+    queue=[]; S.sess=null; clearPriority();
   }
   document.getElementById("ir").textContent = ok;
   if(makeupDay){
@@ -2603,12 +3005,12 @@ function solved(capText){
 function branchStep(lines, step, r, c){
   const alive = lines.filter(b => { const p = b[step]; return p && p[0] === r && p[1] === c; });
   if(!alive.length) return {alive, hit:false, white:null, step, done:false};
-  const line = alive[0];
   let s = step + 1;                                   // 黑手落下
-  const white = s < line.length ? line[s] : null;     // 白棋应手取自收敛后的线路
-  if(white) s++;
-  return {alive, hit:true, white, step:s,
-          done: alive.some(b => s >= b.length)};
+  if(alive.some(b=>b.length===s))return {alive,hit:true,white:null,step:s,done:true};
+  const white=alive[0][s];
+  // 同一黑手可能有两种白应，只接受与棋盘上实际白应相符的后续。
+  const replies=alive.filter(b=>b[s][0]===white[0] && b[s][1]===white[1]);
+  return {alive:replies,hit:true,white,step:s+1,done:false};
 }
 /* 答错后让棋盘安静一会儿。
    一题的可点范围通常只有十几二十个交叉点，"点错→立刻换一个点再点"几十秒就能穷举出正解，
@@ -2696,6 +3098,12 @@ function onTap(e){
     bad++;
     rec[1]++;
     wrongThisQ++;
+    if(wrongThisQ===1){
+      firstError = [answerLines(cur).indexOf(alive[0]), step, ...inversePoint(rr,cc,orientation)];
+      // 已收录的题一走错就重新排期，避免退出重进后靠记忆过关。
+      if(S.wrong[S.lv]?.[curIdx]){ resetReview(); isRecordedMiss=true; }
+      rememberAttempt(true);
+    }
     save();
     SFX.wrong();                                 // 一声轻闷提示：确认"这一手没走对"
     document.getElementById("iw").textContent = bad;
@@ -2715,8 +3123,10 @@ function revealAnswer(reason){
   if(answered) return;                            // 已做完/已看过答案，再点只会污染数据
   if(timeUp) return;                              // 时间到＝本轮结束
   if(!practiceAction()) return;
-  if(!S.wrong[S.lv]) S.wrong[S.lv] = {};
-  S.wrong[S.lv][curIdx] = reason || "看答案";
+  if(!isRecordedMiss) resetReview(reason || "看答案");
+  else if(reason && reason!=="看答案") S.wrong[S.lv][curIdx]=reason;
+  finishPriorityItem();
+  rememberAttempt(true);
   // 注意：这里**不写** S.retry。retry 的语义是"下次开始练习时插到队首"，
   // 只留给真正做错的题（错 3 次才做对那种）。看答案的题如果也插队首，
   // 孩子看完答案、又做了几道别的、一返回再进来，第一道又是它，很烦。
@@ -2733,7 +3143,7 @@ function revealAnswer(reason){
     marks.innerHTML += `<circle cx="${x}" cy="${y}" r="${cell*0.46}" fill="none" stroke="#c0392b" stroke-width="3"/>`;
   }
   // 本会话内再出现一次（只重排一次，避免死循环）
-  if(!timeUp && !requeued[curIdx]){ requeued[curIdx] = 1; queue.push(curIdx); }
+  if(!priority && !timeUp && !requeued[curIdx]){ requeued[curIdx] = 1; queue.push(curIdx); }
   // 题目要求是什么（题库只存题干，没有文字解释）+ 这一手的客观效果（能提几个子）。
   // 这两样都能从数据里算准；再深的「为什么是手筋」需要棋力分析，题库里没有。
   const goal = (cur && cur.t) ? String(cur.t) : "";
@@ -2802,7 +3212,10 @@ fillManualLevels();
 syncManual();
 /* 点「错题集」展开/收起 */
 document.getElementById("wrongBtn").onclick = ()=>{
-  document.getElementById("wrongList").classList.toggle("hide");
+  const list = document.getElementById("wrongList");
+  if(list.classList.contains("hide")) renderWrong();
+  list.classList.toggle("hide");
+  document.getElementById("wrongBtn").setAttribute("aria-expanded",String(!list.classList.contains("hide")));
 };
 
 /* 时间到后加时 */

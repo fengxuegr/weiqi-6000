@@ -68,8 +68,10 @@
   </div>
 
   <div class="card wronghome">
-    <h2><span class="h2no">3</span><span id="wrongTitle">错题集</span><button class="wrongN" id="wrongBtn" type="button">0 道</button></h2>
-    <div class="hint wrongHint">做错、或看过答案的题会收在这里；重练时整题一次走对就能移出</div>
+    <h2><span class="h2no">3</span><span id="wrongTitle">错题集</span><button class="wrongN" id="wrongBtn" type="button" aria-controls="wrongList" aria-expanded="false">0 道</button></h2>
+    <div id="wrongSummary"></div>
+    <div class="hint wrongHint">分别隔 1、3、7 天独立做对，转入「已掌握」。开始做题先复习，最多占当天任务的三分之一，可跳过。</div>
+    <button class="topicEntry" id="topicsOpen" type="button">学习分析 <span>按知识点找共性 ›</span></button>
     <div class="wrongList hide" id="wrongList"></div>
   </div>
 
@@ -134,11 +136,15 @@
           <button class="btn ghost" id="scanCancel">取消</button>
         </div>
         <canvas id="scanCanvas" class="hide"></canvas>
-        <label class="chk"><input type="checkbox" id="withWrong" checked> 连错题记录一起搬（码会稍长一点）</label>
+        <label class="chk"><input type="checkbox" id="withWrong" checked> 带上错题记录、复习进度和已掌握的题</label>
         <label class="chk"><input type="checkbox" id="withMap" checked> 带上完整活跃地图（最近 180 天）</label>
         <div class="hint">从桌面图标打开若相机/相册无反应，可改用 Chrome 打开同一网址操作</div>
         <div class="hint" id="codeSpec">默认会带上档案名、今天已练时间、轮数、做过哪些题、待重做题、错题记录与最近 180 天活跃地图；不含首答记录。取消勾选可缩短二维码。补卡额度、补练进度和过去 7 天的打卡记录始终保留。新设备扫码后会沿用同一个档案名，并接着今天的 5–15 分钟往下练</div>
         <div class="hint" id="codeHint"></div>
+        <button class="btn quiet" id="saveStudy">导出学习记录</button>
+        <label class="btn quiet fileBtn" for="loadStudy">导入学习记录</label>
+        <input type="file" id="loadStudy" accept=".txt,text/plain" class="fileInput">
+        <div class="hint">文件包含进度码全部内容和近 90 天的学习分析。二维码不带学习分析明细。文件含孩子的昵称和练习记录，请妥善保管。</div>
       </div>
     </details>
 
@@ -188,6 +194,35 @@
   </div>
 </div>
 
+<dialog id="topicDialog" aria-labelledby="topicTitle">
+  <div class="top"><strong id="topicTitle">学习分析</strong><button class="chip" id="topicClose">关闭</button></div>
+  <div class="row">
+    <span class="seg"><button id="bySkill" class="on">知识点</button><button id="byType">题型</button></span>
+    <span class="seg"><button id="weekView">7 天</button><button id="monthView" class="on">30 天</button></span>
+  </div>
+  <div id="topicSummary" aria-live="polite"></div>
+  <div id="topicTable"></div>
+  <details class="fold">
+    <summary>这些数字怎么算？</summary>
+    <div class="hint">按题号统计所选时段内每道题首次正式作答，整题走错过就算出错。到期再错率按到期复习次数计算。掌握进度显示本档错题当前已掌握数和收录数。分母为零时显示横线。</div>
+    <div class="hint">一道题可涉及多个知识点，总数只算一次。标签表示所有正解都涉及的内容，不能直接认定为孩子出错的原因。未确认的标签不参与比较。详细记录自本版启用起保存在本机，保留最近 90 天。</div>
+  </details>
+</dialog>
+<dialog id="reviewDialog" aria-labelledby="reviewTitle">
+  <div class="top"><strong id="reviewTitle"></strong><button class="chip" id="reviewClose">关闭</button></div>
+  <div id="reviewGoal"></div>
+  <div id="reviewTopics"></div>
+  <select id="reviewBranch" class="hide" aria-label="选择复盘解法"></select>
+  <div class="wd"><svg id="reviewBoard" aria-label="错题复盘棋盘"></svg></div>
+  <div id="reviewStep" aria-live="polite"></div>
+  <div class="reviewActions">
+    <button class="chip" id="reviewPrev">上一手</button>
+    <button class="chip on" id="reviewNext">下一手</button>
+  </div>
+  <div class="hint" id="reviewNote"></div>
+  <div id="reviewFacts"></div>
+  <div class="hint" id="reviewHistory"></div>
+</dialog>
 <dialog id="makeupDialog" aria-labelledby="makeupTitle" aria-describedby="makeupInfo">
   <h2 id="makeupTitle"></h2>
   <div id="makeupInfo"></div>
@@ -203,6 +238,7 @@
     <button class="btn ghost hide" style="width:auto;padding:6px 12px;margin:0" id="pause">暂停</button>
     <button class="btn ghost" style="width:auto;padding:10px 20px;margin:0;font-size:15px;font-weight:600" id="quit">返回</button>
   </div>
+  <button class="wmore hide" id="skipReview">跳过今天的复习，直接做正题 ›</button>
   <div class="wd"><svg id="svg" viewBox="0 0 400 400"></svg>
     <div class="pauseMask hide" id="pauseMask" role="status"><b id="pauseTitle">已暂停</b><span>点右上「继续」回到题上</span></div>
     <div class="endMask" id="endMask" aria-live="polite">
@@ -224,7 +260,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">eb1e126d624b</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">c48dd32913c4</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->
@@ -255,7 +291,8 @@
   if (tip && iOS && !standalone) tip.classList.remove("hide");
 
   var bar = document.getElementById("updateBar");
-  var supported = "serviceWorker" in navigator && location.protocol === "https:";
+  var supported = "serviceWorker" in navigator && (location.protocol === "https:" ||
+    (window.isSecureContext && (location.hostname === "localhost" || location.hostname === "127.0.0.1")));
   if (!supported) { if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
     var cb0 = document.getElementById("checkUpdate"); if (cb0) cb0.style.display = "none";
     return; }
