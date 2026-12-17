@@ -1,21 +1,21 @@
 /* 围棋级位测试6000题 · Service Worker
  *
  * 目标：装到主屏幕之后，断网也能做题。
- * 策略：安装时全量预缓存（整包 1.5 MB，一次拉完）→ 之后 cache-first。
- * 更新：build.py 会把 v1.0.3+4af7da85faec 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
+ * 策略：安装时全量预缓存（整包约 8 MB，一次拉完）→ 之后 cache-first。
+ * 更新：build.py 会把 v1.0.16+1fe354d55cad 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
  *
  * 注意：Service Worker 只在 https 或 localhost 下生效。
  * 用局域网 http://192.168.x.x 打开时不会注册，属于预期行为。
  */
-const V = "v1.0.3+4af7da85faec";
-const CACHE = "gotest-" + V;
+const V = "v1.0.16+1fe354d55cad";
+const CACHE = "panda-kids-" + V;
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./data.js",
   "./sounds.js",
-  "./app.js",
+  "./app.js", "./kids.js", "./narration.js", "./round900.woff2", "./round650.woff2", "./medals.js", "./kids.css", "./hero.png", "./panda.png",
   "./vendor/qrcode.js",
   "./vendor/jsqr.js",
   "./manifest.webmanifest",
@@ -32,7 +32,7 @@ const CRITICAL = [
   "./style.css",
   "./data.js",
   "./sounds.js",
-  "./app.js",
+  "./app.js", "./kids.js", "./narration.js", "./round900.woff2", "./round650.woff2", "./medals.js", "./kids.css", "./hero.png", "./panda.png",
   "./vendor/qrcode.js",
   "./vendor/jsqr.js"
 ];
@@ -66,7 +66,8 @@ self.addEventListener("activate", (e) => {
     caches.keys()
       .then((keys) => Promise.all(
         // 只清理本应用的缓存，别把同源下其它应用的缓存一起删了
-        keys.filter((k) => k.startsWith("gotest-") && k !== CACHE)
+        keys.filter((k) => (k.startsWith("panda-kids-") && k !== CACHE) ||
+          (new URL(self.registration.scope).pathname==="/weiqi-6000/" && k==="gotest-v1.0.3+4af7da85faec"))
             .map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())
@@ -82,7 +83,7 @@ self.addEventListener("fetch", (e) => {
   if (url.searchParams.has("dev")) return;      // 调试模式直连网络，不缓存
 
   e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
+    caches.match(req, { cacheName: CACHE, ignoreSearch: true }).then((hit) => {
       if (hit) return hit;
       return fetch(req).then((res) => {
         if (res && res.ok) {
@@ -93,7 +94,7 @@ self.addEventListener("fetch", (e) => {
       }).catch(() => {
         // 只有「页面导航」才配拿首页兜底。
         // 旧版对 data.js / app.js 也返回 index.html，浏览器拿到 HTML 当 JS 解析 → 白屏且无提示。
-        if (req.mode === "navigate") return caches.match("./index.html");
+        if (req.mode === "navigate") return caches.match("./index.html", {cacheName: CACHE});
         return new Response("", { status: 503, statusText: "Offline asset missing" });
       });
     })

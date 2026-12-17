@@ -1,5 +1,19 @@
 
-const BASE = new URLSearchParams(location.search).has("dev") ? "gotest_loop_dev" : "gotest_loop_v1";
+// 正式站沿用原档案键，本地试用与正式站隔离。
+const liveEdition = /^https?:$/.test(location.protocol) && location.pathname.startsWith("/weiqi-6000/");
+const BASE = new URLSearchParams(location.search).has("dev") ? "gotest_loop_dev" :
+  liveEdition ? "gotest_loop_v1" : "panda_go_trial";
+// One-time, read-only migration when the production app is on this origin.
+if(BASE==="panda_go_trial"&&!localStorage.getItem(BASE+"_profiles")){
+  try{
+    const old="gotest_loop_v1";
+    const ids=JSON.parse(localStorage.getItem(old+"_profiles")||"[]");
+    for(const suffix of ["",...ids.map(p=>"::"+p.id),"_current","_profiles"]){
+      const x=localStorage.getItem(old+suffix);
+      if(x&&!localStorage.getItem(BASE+suffix))localStorage.setItem(BASE+suffix,x);
+    }
+  }catch(e){console.warn("旧档暂未迁移",e)}
+}
 const DAILY = 20;           // 默认每日题数（设置里可填 5~2000）
 const NB = 19, DIRS = [[-1,0],[1,0],[0,-1],[0,1]];
 const PKEY = BASE + "_profiles";
@@ -262,6 +276,16 @@ const SFX = (function(){
     return toBuffer(out, sr);
   }
 
+  const soft=()=>!S.sfx?.classic;
+  // A felt mallet: quieter transient, warmer fundamentals and a gently detuned tail.
+  function felt(f){
+    const c=ctx(),sr=c.sampleRate,out=new Float32Array(Math.round(sr*.82));
+    for(const [ratio,decay,amp] of [[1,.19,1],[1.003,.24,.27],[2,.11,.12],[3.97,.055,.038]])
+      addMode(out,sr,f*ratio,decay,amp,0);
+    for(let i=0;i<sr*.012;i++)out[i]*=.5-.5*Math.cos(Math.PI*i/(sr*.012));
+    room(out,sr,.38);finish(out,sr);
+    return toBuffer(out,sr);
+  }
   function playBuf(buf, gain, pan, rate, when){
     const c = ctx(); if(!c || !buf) return;
     const src = c.createBufferSource();
@@ -269,7 +293,11 @@ const SFX = (function(){
     if(rate && src.playbackRate) src.playbackRate.value = rate;
     const g = c.createGain();
     g.gain.value = Math.max(0, gain) * vol();
-    src.connect(g);
+    if(soft()&&c.createBiquadFilter){
+      const filter=c.createBiquadFilter();
+      filter.type="lowpass";filter.frequency.value=2100;filter.Q.value=.25;
+      src.connect(filter);filter.connect(g);
+    }else src.connect(g);
     if(pan && c.createStereoPanner){
       const p = c.createStereoPanner();
       if(p.pan) p.pan.value = pan;
@@ -291,13 +319,13 @@ const SFX = (function(){
     }
     if(!arr.length) return;
     const buf = arr[(Math.random() * arr.length) | 0];
-    playBuf(buf, SPEC[kind].level * rnd(0.93, 1.07), pan || 0, rnd(0.985, 1.015), when);
+    playBuf(buf, SPEC[kind].level * (soft() ? 0.64:1)*rnd(0.93, 1.07), pan || 0, (soft() ? 0.88:1)*rnd(0.985, 1.015), when);
   }
 
   function bell(f, gain, pan){
     if(!ready()) return;
-    const key = f + "";
-    if(!bells[key]) bells[key] = buildBell(f);
+    const key = (soft()?"felt":"bell")+f;
+    if(!bells[key]) bells[key] = soft()?felt(f):buildBell(f);
     playBuf(bells[key], gain, pan || 0, rnd(0.997, 1.003));
   }
 
@@ -384,11 +412,46 @@ const SFX = (function(){
       if(kind === "stone") lastStone = idx; else lastCap = idx;
     }
     if(!arr[idx]) return false;
-    playBuf(arr[idx], gain, pan, rate, when);
+    playBuf(arr[idx], gain*(soft() ? 0.68:1), pan, rate*(soft() ? 0.90:1), when);
     return true;
   }
 
+  // Speech has a separate volume. Decode once per prompt, never queue a stale voice.
+  const spoken=new Map();
+  let voiceSerial=0,voiceSource=null,voiceGain=null;
+  function stopVoice(){
+    voiceSerial++;
+    if(voiceSource){
+      voiceSource.onended=null;
+      const t=ac.currentTime;
+      voiceGain.gain.cancelScheduledValues(t);
+      voiceGain.gain.setTargetAtTime(0,t,.009);
+      voiceSource.stop(t+.045);
+      voiceSource=null;voiceGain=null;
+    }
+  }
+  async function narrate(key,volume,end,fallback){
+    stopVoice();
+    const serial=voiceSerial;
+    try{
+      const c=ctx();
+      if(!c)throw Error("音频不可用");
+      if(!spoken.has(key))spoken.set(key,new Promise((ok,no)=>c.decodeAudioData(b64Buf(GO_VOICE[key]),ok,no)));
+      const buf=await spoken.get(key);
+      if(serial!==voiceSerial)return;
+      const src=voiceSource=c.createBufferSource();
+      src.buffer=buf;voiceGain=c.createGain();voiceGain.gain.value=volume;
+      src.connect(voiceGain);voiceGain.connect(c.destination);
+      src.onended=()=>{if(serial===voiceSerial){voiceSource=null;voiceGain=null;end()}};
+      src.start();
+    }catch(e){
+      spoken.delete(key);
+      if(serial===voiceSerial){voiceSource=null;voiceGain=null;fallback()}
+    }
+  }
   return {
+    narrate,stopVoice,
+    voiceVolume(v){if(voiceGain)voiceGain.gain.setTargetAtTime(v,ac.currentTime,.02)},
     unlock(){ ctx(); decodeAll(); },       // 用户手势里调一次：iOS 才允许发声，同时开始解码录音
     tone(t){ TONE = STYLES[t] ? t : "A"; for(const k in bank) delete bank[k]; },
     // 黑子落下：Sabaki 真实录音（131~261ms 五个变体随机），没解好就用合成
@@ -418,15 +481,25 @@ const SFX = (function(){
       hit("wrong", 0);
     },
     ok(){                                  // 答对：纯四度上行，很轻
+      if(soft()){
+        later(()=>bell(523.25,.115),140);
+        later(()=>bell(659.25,.088),265);
+        return;
+      }
       later(function(){ bell(988, 0.13); }, 130);
       later(function(){ bell(1318, 0.10); }, 240);
     },
     done(){                                // 本次做完：G-B-D 大三和弦琶音
+      if(soft()){
+        [392,523.25,659.25,784].forEach((f,i)=>later(()=>bell(f,.122-i*.012),i*155));
+        return;
+      }
       [784, 988, 1174].forEach(function(f, i){
         later(function(){ bell(f, 0.15 - i * 0.02); }, i * 110);
       });
     },
     timeup(){                              // 时间到：纯五度下行
+      if(soft()){bell(493.88,.11);later(()=>bell(587.33,.085),200);return}
       bell(700, 0.16);
       later(function(){ bell(466, 0.14); }, 190);
     },
@@ -450,7 +523,7 @@ function clampCount(v){
 function fresh(){
   return {v:3, checkinVersion:1, created:today(), lv:0, mode:"strict", dailyMode:"time", dailyCount:DAILY, dailyMin:10,
           st:{}, wrong:{}, review:{}, study:{}, retry:{}, q:{}, sfx:{on:true, vol:0.45}, autoNext:true,
-          today:{d:"", n:0, sec:0}, history:{}};
+          today:{d:"", n:0, sec:0}, history:{}, practiceSeconds:{}};
 }
 function load(){
   try{
@@ -480,6 +553,8 @@ function load(){
       o.study = readStudy(o.study);
       o.retry = (o.retry && typeof o.retry === "object" && !Array.isArray(o.retry)) ? o.retry : {};  // 待重做（点了错因看答案的题）
       o.today = (o.today && typeof o.today === "object") ? o.today : {d:"", n:0, sec:0};
+      o.practiceSeconds=readSeconds(o.practiceSeconds);
+      recordSeconds(o);
       o.sfx = (o.sfx && typeof o.sfx === "object") ? o.sfx : {on:true, vol:0.45};
       if(o.autoNext === undefined) o.autoNext = true;
       o.roundBase = Math.max(0, +o.roundBase || 0);   // 本轮起点（当时的 today.sec），用于扣减加练时长
@@ -527,8 +602,24 @@ function currentCopy(){
 window.addEventListener("storage",e=>{
   if(e.key===KEY && document.visibilityState==="visible") currentCopy();
 });
+// 每天仅存已结算的常规练习和重练秒数。补练有独立的毫秒日志。
+function readSeconds(source){
+  const out={}, now=today();
+  for(const [day,n] of Object.entries(source || {})){
+    if(validDay(day) && day<=now && Number.isSafeInteger(n) && n>0 && n<=86400)out[day]=n;
+  }
+  return out;
+}
+function recordSeconds(state){
+  const {d,sec,rs}=state.today || {}, n=(+sec||0)+(+rs||0);
+  if(n>0 && Number.isSafeInteger(n) && n<=86400 && validDay(d) && d<=today()){
+    const log=state.practiceSeconds ||= {};
+    log[d]=Math.max(log[d]||0,n);
+  }
+}
 function save(){
   if(!currentCopy()) return false;
+  recordSeconds(S);
   if(!S.goals || S.goals[today()]!==goalCode(S)) trackGoals(S);
   const data=JSON.stringify(S);
   if(data!==diskSnapshot){
@@ -762,6 +853,7 @@ function renderHome(){
     S.checkinVersion=1;
     save();
   }
+  if(Medals.init(S))save();
   renderWho();
   const box = document.getElementById("lvbox"); box.innerHTML = "";
   DATA.forEach((L,i)=>{
@@ -879,6 +971,7 @@ function renderHome(){
     document.getElementById("start").textContent = "开始做题";
   }
   renderCalendar();
+  window.Kids?.home();
 }
 // 正常打卡看 history。补练按漏打日期建任务，log 按实际练习日期记账。
 const MAKEUP_LIMIT = 4;
@@ -1372,7 +1465,12 @@ function makePortable(withWrong, withMap, withStudy=false){
              t:[today(), t.n || 0, t.sec || 0, t.fo || 0, t.fa || 0, t.rn || 0, t.rs || 0],
              st:packSt(), retry:packIdx(S.retry)};
   if(t.reviewN||t.reviewMs||t.skipReview) o.priority=[t.reviewN||0,t.reviewMs||0,!!t.skipReview];
-  if(withStudy) o.study=readStudy(S.study);
+  o.medals=Medals.pack(S,withStudy);
+  if(withStudy){
+    o.study=readStudy(S.study);
+    o.first=S.q;
+    o.practiceSeconds=readSeconds(S.practiceSeconds);
+  }
   // 精简码也带上补卡所需的近期打卡、月额度和训练目标。
   const recent=packMap(withMap ? MAP_MAX_DAYS : 8);
   if(recent) o[withMap ? "m" : "recent"]=recent;
@@ -1508,6 +1606,19 @@ function applyPortable(o){
     }
   }
   mergeCheckins(o);
+  for(const [day,n] of Object.entries(readSeconds(o.practiceSeconds))){
+    const log=S.practiceSeconds ||= {};
+    log[day]=Math.max(log[day]||0,n);
+  }
+  // Full file: retain local first answers, fill only the gaps from the source.
+  if(o.first)DATA.forEach((level,l)=>{
+    for(const [i,rec] of Object.entries(o.first[l]||{})){
+      if(!Number.isInteger(+i)||String(+i)!==i||!level.p[i]||!Array.isArray(rec)||
+        ![0,1,null].includes(rec[0])||S.q[l]?.[i])continue;
+      (S.q[l]||={})[i]=[rec[0],Number(rec[1])||0,Number(rec[2])||0,validDay(rec[3])?rec[3]:0];
+    }
+  });
+  Medals.restore(S,o.medals);
   S.roundBase = (S.today && S.today.d === today()) ? (S.today.sec || 0) : 0;   // 导入视作新一轮起点
   S.sess = null;                 // 旧会话快照作废，避免和搬来的进度打架
   save();
@@ -1632,6 +1743,17 @@ function typeName(p){
 function topicFor(lv,i){
   return DATA[lv].topics?.[i] || {tags:[],status:"仅有原始题型"};
 }
+// 错点保留原题分支和黑白交替的步号。标签按该分支的正解匹配，展示按孩子的落子次数计。
+function errorTopics(lv,i,err){
+  if(!err || !validError(DATA[lv].p[i],err))return [];
+  const topic=topicFor(lv,i), steps=topic.at?.[err[0]];
+  return topic.tags.filter((_,k)=>steps?.[k]===err[1]);
+}
+function errorLabel(err){return "错在第 "+(1+err[1]/2)+" 手";}
+function errorChips(lv,i,err){
+  const tags=errorTopics(lv,i,err);
+  return tags.length?'<span class="moveTags">'+tags.map(t=>'<span>'+esc(t)+'</span>').join("")+'</span>':"";
+}
 function studyRows(lv,days){
   const day=today(), first=shiftDay(day,1-days);
   const rows=new Map();
@@ -1644,11 +1766,14 @@ function studyRows(lv,days){
     for(const [level,i,kind,bad,...err] of S.study[d]){
       if(level!==lv)continue;
       const r=item(i);
-      if(kind===0 && r.bad===null) r.bad=bad;
+      if(kind===0 && r.bad===null){
+        r.bad=bad;
+        if(bad && err.length)r.firstErr=err;
+      }
       if(kind===1){ r.repeat++; r.failed+=bad; }
       if(bad){
         if(!r.dates.includes(d))r.dates.push(d);
-        if(err.length)r.err=err;
+        r.err=err.length?err:null;
       }
     }
   }
@@ -1682,23 +1807,157 @@ function studySummary(lv,days,byType){
 function fraction(bad,total){
   return total ? Math.round(bad/total*100)+"%" : "—";
 }
-function openStudy(){
-  const dlg=document.getElementById("topicDialog"),lv=S.lv;
-  let days=30, byType=false;
-  document.getElementById("topicTitle").textContent="学习分析 · "+DATA[lv].lb;
+// studyRows 已按级别、题号合并，dates 只包含时段内真实出错的日期。
+function wrongDistribution(lv,all,byType){
+  const rows=all.items.filter(r=>r.dates.length);
+  const map=new Map();
+  for(const r of rows){
+    const labels=byType?[typeName(DATA[lv].p[r.i])]:errorTopics(lv,r.i,r.err);
+    for(const label of new Set(labels.length?labels:["未标注"])){
+      if(!map.has(label))map.set(label,[]);
+      map.get(label).push(r);
+    }
+  }
+  const groups=Array.from(map,([label,items])=>({label,items}))
+    .sort((a,b)=>b.items.length-a.items.length);
+  return {total:rows.length,groups};
+}
+const sharePercent=(n,d)=>d?Number((100*n/d).toFixed(1))+"%":"—";
+function teacherReport(lv,days,all){
+  const {total,groups}=wrongDistribution(lv,all,true);
+  const lines=["围棋练习 · "+DATA[lv].lb+" · "+shiftDay(today(),1-days)+" 至 "+today()];
+  const examples=rows=>"第 "+rows.slice(0,3).map(r=>r.i+1).join("、")+" 题";
+  const types=groups.map(g=>({...g,attempts:0,misses:[]}));
+  for(const r of all.items){
+    if(r.bad===null)continue;
+    const g=types.find(t=>t.label===typeName(DATA[lv].p[r.i]));
+    if(g){g.attempts++;if(r.bad)g.misses.push(r);}
+  }
+  lines.push("错题共 "+total+" 道（含复习和重练，按题号去重）",
+    types.map(g=>g.label+" "+g.items.length+" 道（"+sharePercent(g.items.length,total)+"）").join("、"));
+  const rate=g=>g.misses.length/g.attempts;
+  const focus=types.filter(g=>g.attempts>=10 && g.misses.length>=3 &&
+    100*(g.misses.length*all.total-all.bad*g.attempts)>=5*g.attempts*all.total)
+    .sort((a,b)=>rate(b)-rate(a)||b.misses.length-a.misses.length)[0];
+  if(all.total)lines.push("正题首次作答共 "+all.total+" 道，错 "+all.bad+" 道，错误率 "+sharePercent(all.bad,all.total)+"。");
+  let headline="先看错手，再定补练方向";
+  if(focus){
+    headline="建议复盘"+focus.label;
+    lines.push(focus.label+"练了 "+focus.attempts+" 道，错 "+focus.misses.length+" 道，错误率 "+sharePercent(focus.misses.length,focus.attempts)+"。可先看"+examples(focus.misses)+"。");
+  }else{
+    lines.push("暂未发现错误率明显偏高且题量足够的题型。");
+  }
+  const pool=focus?focus.misses.map(r=>({...r,err:r.firstErr})):all.items.filter(r=>r.dates.length);
+  const known=pool.filter(r=>errorTopics(lv,r.i,r.err).length);
+  const skills=wrongDistribution(lv,{items:known},false).groups.filter(g=>g.items.length>=2).slice(0,3);
+  const scope=focus?focus.label+"正题首次出错":"最近一次错手";
+  if(skills.length){
+    lines.push(scope+"涉及的共同知识点（可重叠）",...skills.map(g=>g.label+" · "+g.items.length+" 道，"+examples(g.items)));
+    lines.push("请孩子说说落子前看到了什么，再判断是否需要专项练习。");
+  }else lines.push("目前没有两道以上可确认涉及同一知识点的错题。");
+  if(known.length<pool.length)lines.push("其中 "+(pool.length-known.length)+" 道缺少错手或知识点记录。");
+  const repeated=all.items.filter(r=>r.dates.length>=2&&!reviewOf(lv,r.i).done).sort((a,b)=>b.dates.length-a.dates.length);
+  if(repeated.length)lines.push("多天出错、尚未掌握的有 "+repeated.length+" 道，可看"+examples(repeated)+"。");
+  return {headline,text:lines.join("\n")};
+}
+function addTeacherReport(el,lv,days,all){
+  const report=teacherReport(lv,days,all);
+  const wrap=document.createElement("details");
+  wrap.className="teacherReport fold";
+  wrap.innerHTML='<summary>老师参考 · '+esc(report.headline)+'</summary><div class="reportText"></div><button class="chip">复制摘要</button><small role="status"></small>';
+  const content=wrap.querySelector(".reportText"), status=wrap.querySelector("small");
+  content.textContent=report.text;
+  wrap.querySelector("button").onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(report.text);
+      status.textContent="已复制";
+    }catch{
+      const range=document.createRange(),selection=window.getSelection();
+      range.selectNodeContents(content);
+      selection.removeAllRanges();selection.addRange(range);
+      status.textContent="已选中，请手动复制";
+    }
+  };
+  el.append(wrap);
+}
+function showDistribution(el,lv,days,all,byType){
+  const {total,groups}=wrongDistribution(lv,all,byType);
+  const title=byType?"错题类型分布":"错手知识点分布";
+  el.innerHTML='<div class="shareTitle"><h2>'+title+'</h2><span>近 '+days+' 天 · '+total+' 道错题</span></div>';
+  if(!total){
+    el.insertAdjacentHTML("beforeend",'<p class="hint">'+(all.items.some(r=>r.bad!==null||r.repeat)?"这段时间没有错题，继续保持！":"这段时间还没有记录到错题。")+'</p>');
+    return;
+  }
+  const colors=["#008877","#f2a534","#538dd7","#db7362","#9670ca"];
+  let sum=0;
+  const slices=groups.map((g,k)=>{
+    const start=sum;
+    sum+=g.items.length;
+    return colors[k%colors.length]+" "+100*start/total+"% "+100*sum/total+"%";
+  });
+  const ring=byType?'<div class="shareRing" aria-hidden="true" style="background:conic-gradient('+slices.join(",")+')"><div><strong>'+total+'</strong>道错题</div></div>':"";
+  const buttons=groups.map(({label,items},k)=>{
+    const percent=100*items.length/total;
+    const marker=byType?'<i style="background:'+colors[k%colors.length]+'"></i>':"";
+    const bar=byType?"":'<span class="shareTrack"><i style="width:'+percent+'%"></i></span>';
+    return '<button class="shareRow" aria-expanded="false" aria-controls="shareExamples"><span>'+marker+esc(label)+'</span>'+bar+
+      '<small>'+items.length+' 道</small><b>'+sharePercent(items.length,total)+'</b><em aria-hidden="true">›</em></button>';
+  }).join("");
+  el.insertAdjacentHTML("beforeend",'<div class="shareChart '+(byType?"types":"skills")+'">'+ring+'<div>'+buttons+'</div></div>'+
+    '<p class="hint shareNote">'+(byType?"同一道题只算一次，点题型看错题。":"按最近一次错手统计。一题可涉及多个知识点，占比合计可能超过 100%。")+'</p><div id="shareExamples"></div>');
+  addTeacherReport(el,lv,days,all);
+  const output=el.querySelector("#shareExamples"), choices=el.querySelectorAll(".shareRow");
+  choices.forEach((button,k)=>button.onclick=()=>{
+    const open=button.getAttribute("aria-expanded")==="false";
+    choices.forEach(b=>b.setAttribute("aria-expanded",String(b===button&&open)));
+    output.replaceChildren();
+    if(!open)return;
+    const {label,items}=groups[k];
+    output.innerHTML='<h3>'+esc(label)+' · '+items.length+' 道错题</h3><div class="studyPicks"></div>';
+    const box=output.querySelector(".studyPicks");
+    let offset=0;
+    const more=document.createElement("button");
+    more.className="chip morePicks";
+    more.onclick=()=>{
+      const batch=items.slice(offset,offset+6);
+      addStudyPicks(box,lv,batch);
+      offset+=batch.length;
+      if(offset===items.length)more.remove();
+      else more.textContent="再看 "+Math.min(6,items.length-offset)+" 道";
+    };
+    output.append(more);
+    more.click();
+    if(output.getBoundingClientRect().top>innerHeight-210)output.scrollIntoView({block:"start"});
+  });
+}
+function addStudyPicks(box,lv,picks){
+  for(const r of picks){
+    const p=DATA[lv].p[r.i],item=document.createElement("button");
+    const hint=[r.err?errorLabel(r.err):"",r.dates.length>1?r.dates.length+" 天出错":""].filter(Boolean).join(" · ")||typeName(p);
+    item.dataset.pick=r.i;
+    item.innerHTML='<svg id="pickBoard'+r.i+'" aria-hidden="true"></svg><span><strong>第 '+(r.i+1)+' 题</strong><small>'+esc(hint)+'</small></span><b>复盘 ›</b>'+errorChips(lv,r.i,r.err);
+    renderBoard(item.querySelector("svg"),p,playBoard(p,[]).board);
+    item.onclick=()=>openReview(r.i,false,false,r.dates.length?r.err:undefined);
+    box.append(item);
+  }
+}
+function renderStudy(){
+  const lv=S.lv;
+  let days=document.getElementById("weekView").classList.contains("on")?7:30;
+  let byType=document.getElementById("byType").classList.contains("on");
   const summary=document.getElementById("topicSummary"),table=document.getElementById("topicTable");
   const switches={weekView:()=>days=7,monthView:()=>days=30,byType:()=>byType=true,bySkill:()=>byType=false};
   function render(){
     const {all,sorted}=studySummary(lv,days,byType);
     for(const [id,selected] of Object.entries({weekView:days===7,monthView:days===30,byType,bySkill:!byType})){
-      document.getElementById(id).classList.toggle("on",selected);
+      const button=document.getElementById(id);
+      button.classList.toggle("on",selected);
+      button.setAttribute("aria-pressed",String(selected));
     }
-    const top=sorted.find(g=>g.total>=10 && g.bad>=3 && g.bad/g.total>all.bad/all.total);
-    const repeat=all.items.filter(r=>r.dates.length>=3).length;
-    const guidance=top ? "涉及「"+top.label+"」的 "+top.total+" 道正题里，有 "+top.bad+
-      " 道出错，错误率 "+fraction(top.bad,top.total)+"，高于本档整体 "+fraction(all.bad,all.total)+"。"
-      : sorted.some(g=>g.total>=10) ? "暂未发现明显集中的错误。" : "同类正题达到 10 道后，再比较错误率。";
-    summary.textContent=guidance+(repeat ? " 有 "+repeat+" 道题在不同日期错了至少 3 次，可在「全部」中查看。" : "");
+    showDistribution(summary,lv,days,all,byType);
+    const details=document.getElementById("studyDetails");
+    details.hidden=!all.items.length;
+    if(!all.items.length){table.innerHTML="";return;}
     const cell=(n,d)=>d ? '<b>'+fraction(n,d)+'</b><small>'+n+' / '+d+'</small>' : '—';
     const list=[all,...sorted];
     let html='<div class="topicRow topicHead"><span>'+(byType?'题型':'知识点')+'</span><span>错误率</span><span>到期再错</span><span>已掌握</span></div>';
@@ -1730,7 +1989,7 @@ function openStudy(){
         for(const item of box.querySelectorAll("[data-example]")){
           item.onclick=()=>{
             const r=items.find(r=>r.i===+item.dataset.example);
-            openReview(r.i,false,false,r.err);
+            openReview(r.i,false,false,r.dates.length?r.err:undefined);
           };
         }
       };
@@ -1738,10 +1997,8 @@ function openStudy(){
     if(!sorted.length)table.insertAdjacentHTML("beforeend",'<p class="hint">暂无可分组的记录。可以切换到题型，或做几道正题后再来看看。</p>');
   }
   for(const [id,action] of Object.entries(switches))document.getElementById(id).onclick=()=>{action();render();};
-  document.getElementById("topicClose").onclick=()=>dlg.close();
-  render();dlg.showModal();
+  render();
 }
-document.getElementById("topicsOpen").onclick=openStudy;
 /* ---------- 错题集 ---------- */
 function renderWrong(archive=false, expanded=false){
   const lv = S.lv, day = today(), pending = wrongOf(lv), done = wrongOf(lv,true);
@@ -1753,7 +2010,7 @@ function renderWrong(archive=false, expanded=false){
   const btn = document.getElementById("wrongBtn");
   btn.textContent = total + " 道";
   btn.classList.toggle("has", ready.length>0);
-  document.getElementById("wrongTitle").textContent = "错题集 · " + DATA[lv].lb;
+  document.getElementById("wrongTitle").textContent = "复习进度 · " + DATA[lv].lb;
   const summary = document.getElementById("wrongSummary");
   const late=ready.filter(i=>due(i) && due(i)<day).length;
   summary.textContent = total ? "今日待练 " + ready.length + (late?"（含逾期 "+late+"）":"") + " · 未到期 " +
@@ -1810,11 +2067,10 @@ function renderWrong(archive=false, expanded=false){
 
 function openReview(i,archive,expanded,exampleError){
   const lv = S.lv, problem = DATA[lv].p[i], rec = reviewOf(lv,i);
-  const lines=answerLines(problem), err=exampleError || rec.err;
+  const lines=answerLines(problem), err=exampleError===undefined ? rec.err : exampleError;
   let branch=err?.[0] || 0, line=lines[branch];
   const topic=topicFor(lv,i);
-  document.getElementById("reviewTopics").textContent=topic.tags.length ?
-    topic.tags.join(" · ") : topic.status+" · 暂无确定的细分类";
+  document.getElementById("reviewTopics").innerHTML=err?errorLabel(err)+errorChips(lv,i,err):"";
   const history=[];
   for(const d of Object.keys(S.study||{}).sort().reverse()){
     const attempts=S.study[d].filter(r=>r[0]===lv && r[1]===i);
@@ -1850,9 +2106,9 @@ function openReview(i,archive,expanded,exampleError){
       status += " · 红叉是错点";
     }
     document.getElementById("reviewStep").textContent = status;
-    document.getElementById("reviewFacts").textContent=topic.tags.flatMap((t,k)=>{
-      if(topic.at[branch][k]!==n-1)return [];
-      return [branch===0 ? t+" · "+topic.proof[k] : "本手涉及"+t];
+    document.getElementById("reviewFacts").textContent=(!err || branch!==err[0] || n-1!==err[1])?"":topic.tags.flatMap((t,k)=>{
+      if(topic.at?.[branch]?.[k]!==n-1)return [];
+      return [branch===0 ? t+" · "+topic.proof[k].replace(/^第\d+手 /,"") : "本手涉及"+t];
     }).join("\n");
     prev.disabled = n===0; next.disabled = n===line.length;
     next.textContent = next.disabled ? "已走完" : atError || !n ? "看正解" : "下一手";
@@ -1894,6 +2150,7 @@ function startCustom(list){
       DATA[S.lv].lb + " · 错题重练（" + list.length + " 道）";
   document.getElementById("home").classList.add("hide");
   document.getElementById("play").classList.remove("hide");
+  window.Kids?.begin();
   nextQ();
 }
 
@@ -1970,6 +2227,8 @@ async function importFromCode(code){
   if(Array.isArray(o.t) && o.t[0] === today() && ((+o.t[1] || 0) > 0 || (+o.t[2] || 0) > 0))
     bits.push("今天已练 " + Math.round((+o.t[2] || 0)/60) + " 分钟");
   if(o.m) bits.push("活跃地图");
+  if(o.medals) bits.push(typeof o.medals.bits==="string"?"奖章（不含一次做对顺序）":"奖章及一次做对记录（顺序以备份为准）");
+  if(o.first) bits.push("缺失的首答记录");
   if(o.study) bits.push("近 90 天学习分析（覆盖本机记录）");
   if(o.makeups || o.makeupTasks) bits.push("补卡额度和进度");
   const tail = bits.length ? bits.join("、") + "会一起带过来；首答记录保留本机，确定吗？"
@@ -2417,6 +2676,7 @@ function finishMakeup(){
   }
   S.makeups=makeupDays().concat(day);
   task.finished=tk;
+  Medals.grant(S);
   save();
   return {day,...total};
 }
@@ -2470,6 +2730,7 @@ function startSecClock(init){
 /** 只暂停 / 恢复秒表，与「有没有倒计时」(running) 解耦。
  *  auto=true 表示切后台自动暂停，回到前台会自动续上，不弹遮罩也不要求点「继续」。 */
 function pauseSec(auto){
+  window.Kids?.silence();
   if(paused || timeUp) return;
   stopSecClock(); paused = true;
   if(auto) hiddenPause = true;
@@ -2514,6 +2775,7 @@ function validSess(){
 
 function endSession(){
   if(S.today.d !== today()) S.today = freshToday();
+  window.Kids?.elapsed(sessSec);
   if(sessSec > 0){
     /* 错题重练的时长不进 today.sec：那份额度只留给正题，
        否则重练 3 分钟就等于把当天的正题时间削掉 3 分钟。单记在 rs 里给首页展示。 */
@@ -2536,6 +2798,7 @@ function tick(){
   document.getElementById("clock").textContent =
       remaining > 0 ? ("剩余 " + m + ":" + String(s).padStart(2,"0")) : "0:00";
   if(remaining <= 0 && !timeUp){
+    window.Kids?.silence();
     timeUp = true; running = false; stopTimer(); stopSecClock(); clearPriority(); queue = []; endSession(); clearSess(); SFX.timeup();
     S.roundBase = S.today.sec || 0;   // 本轮到此为止，下次再开始是新一轮
     save();
@@ -2543,6 +2806,7 @@ function tick(){
     document.getElementById("pause").classList.add("hide");
     document.getElementById("addTime").classList.remove("hide");
     document.getElementById("fb").className = "fb";
+    window.Kids?.finish("今日练习完成");
     document.getElementById("fb").textContent = "时间到，这轮就到这儿" +
         ((S.today.sec || 0) >= S.dailyMin*60 ? "（今天的 " + S.dailyMin + " 分钟够了）" : "");
   } else if(running) checkIdle();
@@ -2587,6 +2851,7 @@ function addFiveMinutes(){
   queue = planList(S.lv).filter(k => !st.done[k]);
   S.roundBase = S.today.sec || 0;   // 加时算独立一轮，不影响下次的扣减
   startSecClock(0);
+  window.Kids?.begin(true);
   startCountdown(5 * 60 * 1000);
   document.getElementById("fb").className = "fb";
   // 队列空也交给 nextQ 统一收尾：那里会判定「本轮真做完 → 给进入下一轮」或
@@ -2725,10 +2990,14 @@ function startPractice(){
   beginPriority(snap);
   document.getElementById("home").classList.add("hide");
   document.getElementById("play").classList.remove("hide");
+  window.Kids?.begin();
   nextQ();
 }
 document.getElementById("quit").onclick = leavePractice;
 function leavePractice(){
+  window.Kids?.silence();
+  const finishedTime=timeUp;
+  document.getElementById("prize")?.close?.();
   clearTimeout(autoTimer); autoTimer = null;
   stopTimer(); stopSecClock();
   clearPriority();
@@ -2758,6 +3027,7 @@ function leavePractice(){
   document.getElementById("home").classList.remove("hide");
   renderHome();
   if(result) showMakeupResult(result);
+  else window.Kids?.exit(finishedTime);
 }
 /** 答对后自动进下一题；多步题多给一点时间看清整块棋形 */
 function scheduleAutoNext(){
@@ -2770,6 +3040,7 @@ function scheduleAutoNext(){
 }
 
 function nextQ(){
+  window.Kids?.silence();
   clearTimeout(autoTimer); autoTimer = null;
   document.getElementById("nextAfterWrong").classList.add("hide");
   if(timeUp){ document.getElementById("fb").className="fb";
@@ -2814,6 +3085,7 @@ function nextQ(){
     running=false; stopTimer(); stopSecClock(); endSession();
     document.getElementById("pause").classList.add("hide");
     SFX.done(); clearSess();
+    window.Kids?.finish(customMode?"重练完成":roundAllDone(S.lv)?"本轮完成":S.dailyMode==="count"&&S.today.n>=S.dailyCount?"今日练习完成":"这批练习完成");
     // 务必收掉残留的错因按钮：题已经做完了，这时点「没数清气」会给已完成的题写错因、
     // 还会把它拉进待重做队列（curIdx 仍停在最后一题）。
     document.getElementById("types").classList.add("hide");
@@ -2889,6 +3161,7 @@ function nextQ(){
   document.getElementById("types").classList.add("hide");
   setTypesDisabled(false);                     // 新题开放错因区（上一局若停在暂停态可能还锁着）
   draw();
+  window.Kids?.question();
   saveSess();
 }
 /* ---------- 自动提子 ----------
@@ -2971,7 +3244,11 @@ function renderBoard(svg,cur,board){
   const PAD = Math.round(cell*0.78);
   const W = (w-1)*cell + PAD*2, H = (h-1)*cell + PAD*2;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  let g = `<rect width="${W}" height="${H}" fill="#e8c879" rx="6"/>`;
+  const uid=svg.id||"svg";
+  let g = `<defs>
+    <radialGradient id="${uid}black" cx="32%" cy="23%" r="74%"><stop stop-color="#53565b"/><stop offset=".58" stop-color="#202228"/><stop offset="1" stop-color="#101216"/></radialGradient>
+    <radialGradient id="${uid}white" cx="34%" cy="28%" r="76%"><stop stop-color="#ffffff"/><stop offset=".65" stop-color="#fffcf6"/><stop offset="1" stop-color="#e6ded3"/></radialGradient>
+  </defs><rect width="${W}" height="${H}" fill="transparent" rx="6"/>`;
   for(let i=0;i<w;i++) g += `<line x1="${PAD+i*cell}" y1="${PAD}" x2="${PAD+i*cell}" y2="${PAD+(h-1)*cell}" stroke="#7a5a2a" stroke-width="1"/>`;
   for(let j=0;j<h;j++) g += `<line x1="${PAD}" y1="${PAD+j*cell}" x2="${PAD+(w-1)*cell}" y2="${PAD+j*cell}" stroke="#7a5a2a" stroke-width="1"/>`;
   for(let r=0;r<NB;r++) for(let c=0;c<NB;c++){
@@ -2979,8 +3256,8 @@ function renderBoard(svg,cur,board){
     if(!v || r<r0 || r>r1 || c<c0 || c>c1) continue;
     const x = PAD+(c-c0)*cell, y = PAD+(r-r0)*cell, rad = cell*0.46;
     g += v===1
-      ? `<circle cx="${x}" cy="${y}" r="${rad}" fill="#1a1a1a"/>`
-      : `<circle cx="${x}" cy="${y}" r="${rad}" fill="#fbfbfb" stroke="#333" stroke-width="1"/>`;
+      ? `<circle cx="${x}" cy="${y}" r="${rad}" class="goStone" fill="url(#${uid}black)"/>`
+      : `<circle cx="${x}" cy="${y}" r="${rad}" class="goStone" fill="url(#${uid}white)" stroke="#c6b499" stroke-width=".5"/>`;
   }
   // 错点/正解标记放在棋子之上，一定看得见
   if(svg.id==="svg") g += '<g id="marks"></g>';
@@ -2999,6 +3276,9 @@ function solved(capText){
   recordSolution();
   finishPriorityItem();
   markDone();
+  Medals.attempt(S,S.lv,curIdx,"success");
+  window.Kids?.face("right");
+  save();
   if(!makeupDay && !customMode && S.dailyMode==="count" && S.today.n%S.dailyCount===0){
     queue=[]; S.sess=null; clearPriority();
   }
@@ -3083,8 +3363,11 @@ function onTap(e){
   // 点下去没反应是最难理解的反馈。
   if(!hit && Date.now() < lockUntil) return;
   if(!practiceAction()) return;
+  window.Kids?.silence();
 
   // 首答判定：只认本会话的第一手。这是"重新算对"和"记得上次点这里"的唯一分界
+  if(importUndo) clearUndoImport();
+  Medals.attempt(S,S.lv,curIdx,hit?"start":"fail");
   if(!firstJudged && alive.length && alive[0].length){
     firstJudged = true;
     const rec = qRec(S.lv, curIdx);
@@ -3128,6 +3411,7 @@ function onTap(e){
       rememberAttempt(true);
     }
     save();
+    window.Kids?.face("encourage");
     SFX.wrong();                                 // 一声轻闷提示：确认"这一手没走对"
     document.getElementById("iw").textContent = bad;
     const marks = document.getElementById("marks");
@@ -3146,6 +3430,9 @@ function revealAnswer(reason){
   if(answered) return;                            // 已做完/已看过答案，再点只会污染数据
   if(timeUp) return;                              // 时间到＝本轮结束
   if(!practiceAction()) return;
+  if(importUndo) clearUndoImport();
+  Medals.attempt(S,S.lv,curIdx,"fail");
+  window.Kids?.face("encourage");
   if(!isRecordedMiss) resetReview(reason || "看答案");
   else if(reason && reason!=="看答案") S.wrong[S.lv][curIdx]=reason;
   finishPriorityItem();
@@ -3254,6 +3541,7 @@ document.getElementById("resetToday").onclick = ()=>{
               "\n（今天的常规练习和重练记录会清空，补练和轮次不受影响）")) return;
   S.today = freshToday();
   if(S.history) delete S.history[today()];
+  if(S.practiceSeconds) delete S.practiceSeconds[today()];
   S.sess = null;
   running = false; remaining = 0;
   stopTimer(); stopSecClock();      // 先结算并停，再清零，避免残留零头串到下次会话

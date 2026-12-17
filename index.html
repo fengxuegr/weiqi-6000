@@ -4,11 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<title>围棋级位测试6000题</title>
+<title>熊猫棋手 · 围棋级位测试6000题</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="kids.css">
 <!--PWA-HEAD-->
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#b8763a">
+<meta name="theme-color" content="#008877">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -20,7 +21,60 @@
 <div class="wrap">
 
 <div id="home">
-  <h1>围棋级位测试6000题</h1>
+  <nav id="rail" aria-label="主菜单"></nav>
+  <main id="pages">
+  <section id="training" class="page">
+    <header class="hero"><h1>今日练习</h1><div><i class="star"></i><span id="habit"></span></div></header>
+    <div class="dash">
+      <div class="task">
+        <div class="between"><button id="lvPick"></button><span id="passLabel"></span></div>
+        <div id="goalNum"></div>
+        <div class="meter"><div class="bar"><i id="fill"></i></div><i class="star"></i></div>
+        <div id="mainAction"></div>
+      </div>
+      <div class="side">
+        <button id="week" data-tab="3" data-to="mapCard"><strong>本周打卡</strong><span id="days"></span></button>
+        <div class="shortcuts"><button data-tab="1"><i data-icon="1"></i>错题本</button><button data-tab="2"><i data-icon="4"></i>我的奖章</button></div>
+      </div>
+    </div>
+    <div id="alerts"></div>
+  </section>
+  <section id="errors" class="page hide"><h1>错题</h1>
+    <div id="errorTabs" role="group" aria-label="错题与分析">
+      <button id="bookTab" aria-controls="bookPanel" aria-pressed="true">错题本</button>
+      <button id="topicsOpen" aria-controls="studyPanel" aria-pressed="false">学习分析</button>
+    </div>
+    <div id="bookPanel"></div>
+    <div id="studyPanel" class="card hide" role="region" aria-labelledby="topicsOpen">
+  <div class="row">
+    <span class="seg"><button id="byType" class="on">题型</button><button id="bySkill">知识点</button></span>
+    <span class="seg"><button id="weekView">7 天</button><button id="monthView" class="on">30 天</button></span>
+  </div>
+  <div id="topicSummary" aria-live="polite"></div>
+  <details class="fold" id="studyDetails">
+    <summary>查看错误率与复习明细</summary>
+    <div id="topicTable"></div>
+  <details class="fold">
+    <summary>这些数字怎么算？</summary>
+    <div class="hint">上方占比用该类错题数除以本级同期所有错题数，含正题、重练和复习，同一题只算一次。知识点分布按最近一次出错的错手匹配。下表按整题标签统计。</div>
+    <div class="hint">按题号统计所选时段内每道题首次正式作答，整题走错过就算出错。到期再错率按到期复习次数计算。掌握进度显示本档错题当前已掌握数和收录数。分母为零时显示横线。</div>
+    <div class="hint">一道题可涉及多个知识点，总数只算一次。标签表示所有正解都涉及的内容，不能直接认定为孩子出错的原因。未确认的标签不参与比较。详细记录自本版启用起保存在本机，保留最近 90 天。</div>
+  </details>
+  </details>
+    </div>
+  </section>
+  <section id="awards" class="page hide" aria-label="我的奖章"><div id="wall"></div></section>
+  <section id="growth" class="page hide"><h1>成长记录<button class="chip" id="growthLevel">换级别</button></h1>
+    <div id="stats" class="card">
+      <div class="rates">
+        <div>新题一次做对率<div id="cleanRate"></div></div>
+        <div>本级首答正确率<div id="pfirst"></div></div>
+      </div>
+      <div class="rateHint">一次做对要独立走完整题，首答只看第一手。旧版没有整题记录的题目不计入一次做对率。</div>
+      <div class="totals"><span>各级累计练习 <b id="totalCount"></b></span><span>已记录时长 <b id="totalTime"></b></span></div>
+    </div>
+  </section>
+  <section id="settings" class="page hide"><h1>我的</h1>
   <div class="sub">6124 题 · 每天 5–15 分钟 · 进度自动保存<br>每轮 100 题起，逐轮加 100，共 10 轮 · 末轮做完整档</div>
 
   <div class="who">
@@ -33,13 +87,10 @@
   <div class="tip hide" id="iosTip">点底部「分享」→「添加到主屏幕」，以后全屏打开、断网也能做</div>
 <!--/PWA-TIP-->
 
-  <div class="card">
-    <h2>1 选级别</h2>
-    <div class="lv" id="lvbox"></div>
-  </div>
+  <dialog id="levels"><button class="chip dismiss">关闭</button><h2>选择级别</h2><div class="lv" id="lvbox"></div></dialog>
 
   <div class="card">
-    <h2>2 今天的任务</h2>
+    <h2>训练进度</h2>
     <div class="progwrap">
       <svg viewBox="0 0 100 100" class="ring">
         <circle cx="50" cy="50" r="42" class="ringbg"/>
@@ -56,7 +107,6 @@
         <div class="hint" id="ptarget">5–15 均可</div>
         <div id="makeupToday" class="hint hide"></div>
         <div class="row"><span>今日首答正确率</span><span id="ptodayfirst">—</span></div>
-        <div class="row"><span>本级首答正确率</span><span id="pfirst">—</span></div>
       </div>
     </div>
     <div class="roundDone hide" id="roundDone">
@@ -68,15 +118,14 @@
   </div>
 
   <div class="card wronghome">
-    <h2><span class="h2no">3</span><span id="wrongTitle">错题集</span><button class="wrongN" id="wrongBtn" type="button" aria-controls="wrongList" aria-expanded="false">0 道</button></h2>
+    <h2><span id="wrongTitle">错题集</span><button class="wrongN" id="wrongBtn" type="button" aria-controls="wrongList" aria-expanded="false">0 道</button></h2>
     <div id="wrongSummary"></div>
     <div class="hint wrongHint">分别隔 1、3、7 天独立做对，转入「已掌握」。开始做题先复习，最多占当天任务的三分之一，可跳过。</div>
-    <button class="topicEntry" id="topicsOpen" type="button">学习分析 <span>按知识点找共性 ›</span></button>
     <div class="wrongList hide" id="wrongList"></div>
   </div>
 
   <div class="card">
-    <h2>4 活跃地图</h2>
+    <h2>活跃地图</h2>
     <div class="row"><span>看多久</span>
       <span class="seg"><button id="vRolling">近 12 周</button><button id="vMonth" class="on">本月</button></span></div>
     <div class="row"><span>连续打卡 · 含补卡</span><span id="streak">连续 0 天</span></div>
@@ -97,7 +146,10 @@
   </div>
 
   <div class="card">
-    <h2>5 每日节奏</h2>
+    <h2>每日节奏</h2>
+    <div class="row"><span>读题声音</span><span class="seg"><button id="voicePanda">熊猫老师</button><button id="voiceSystem">系统语音</button></span></div>
+    <div class="row"><button class="chip" id="hearVoice">▷ 试听读题</button><span class="inline"><label for="voiceVol">音量</label><input id="voiceVol" type="range" min="0" max="100" step="5" value="75"></span></div>
+    <div class="row"><span>自动朗读题目</span><button class="chip" id="autoVoice">关</button></div><div class="hint" id="voiceHint"></div>
     <div class="row"><span>今天按什么停</span>
       <span class="seg"><button id="mFree">自由</button><button id="mCount">固定题数</button><button id="mTime" class="on">固定时间</button></span></div>
     <div class="row" id="rowCount"><label for="numCount">每天题数</label>
@@ -117,12 +169,14 @@
       <span class="inline"><button class="chip on" id="sfxBtn">开</button>
         <input id="sfxVol" type="range" min="0" max="100" step="5" value="45" title="音量">
       </span></div>
-    <div class="hint">iPad 侧边静音键打开时不会响</div>
+    <div class="row"><span>棋盘音色</span><span class="seg"><button id="softFx">柔和</button><button id="oldFx">原声</button></span></div>
+    <button class="chip" id="hearFx">▷ 试听落子和答对</button>
+    <div class="hint">音效和读题音量可以分别调节。</div>
 
     <details class="fold">
       <summary>备份 · 换设备</summary>
       <div class="foldbody">
-        <p class="hint" style="margin-top:0">进度只存在本机，建议每月生成一次留底</p>
+        <p class="hint" style="margin-top:0">换机建议导出完整学习记录，含奖章及一次做对的顺序。二维码只传精简奖章信息。</p>
         <button class="btn quiet" id="mkCode">显示本机进度二维码</button>
         <div class="hint" id="codeResult" aria-live="polite"></div>
         <button class="btn quiet" id="scanCode">扫码导入（用这台设备的相机）</button>
@@ -139,12 +193,12 @@
         <label class="chk"><input type="checkbox" id="withWrong" checked> 带上错题记录、复习进度和已掌握的题</label>
         <label class="chk"><input type="checkbox" id="withMap" checked> 带上完整活跃地图（最近 180 天）</label>
         <div class="hint">从桌面图标打开若相机/相册无反应，可改用 Chrome 打开同一网址操作</div>
-        <div class="hint" id="codeSpec">默认会带上档案名、今天已练时间、轮数、做过哪些题、待重做题、错题记录与最近 180 天活跃地图；不含首答记录。取消勾选可缩短二维码。补卡额度、补练进度和过去 7 天的打卡记录始终保留。新设备扫码后会沿用同一个档案名，并接着今天的 5–15 分钟往下练</div>
+        <div class="hint" id="codeSpec">二维码默认会带上档案名、今天已练时间、轮数、做过哪些题、待重做题、错题记录与最近 180 天活跃地图；不含首答记录。取消勾选可缩短二维码。补卡额度、补练进度和过去 7 天的打卡记录始终保留。新设备扫码后会沿用同一个档案名，并接着今天的 5–15 分钟往下练</div>
         <div class="hint" id="codeHint"></div>
         <button class="btn quiet" id="saveStudy">导出学习记录</button>
         <label class="btn quiet fileBtn" for="loadStudy">导入学习记录</label>
         <input type="file" id="loadStudy" accept=".txt,text/plain" class="fileInput">
-        <div class="hint">文件包含进度码全部内容和近 90 天的学习分析。二维码不带学习分析明细。文件含孩子的昵称和练习记录，请妥善保管。</div>
+        <div class="hint">文件包含进度、奖章、首答记录、新题整题结果和近 90 天学习分析。二维码不带整题顺序和分析明细。文件含孩子的昵称和练习记录，请妥善保管。</div>
       </div>
     </details>
 
@@ -166,14 +220,14 @@
       <summary>怎么用（第一次用先看这里）</summary>
       <div class="foldbody hw-body">
         <ol class="hw-steps">
-          <li><b>装到桌面</b>iPhone 用 Safari、安卓用自带浏览器或 Chrome 打开 → 分享 / ⋮ → 添加到主屏幕。以后从桌面图标进，断网也能做。</li>
-          <li><b>一个孩子一个档案</b>顶部「练习档案」→「＋ 新增一个孩子」。</li>
-          <li><b>选级别</b>按老师说的那一档做，不要跳档。每档 1019–1023 题。</li>
+          <li><b>装到桌面</b>通过 HTTPS 打开后，在 Safari 或 Chrome 中选择「添加到主屏幕」。局域网试用时请保持电脑服务开启。</li>
+          <li><b>一个孩子一个档案</b>「我的」→「练习档案」→「＋ 新增一个孩子」。</li>
+          <li><b>选级别</b>点「练习」里的级别按钮，按老师说的那一档做，不要跳档。每档 1019–1023 题。</li>
           <li><b>按十轮走</b>第 1 轮 100 题，第 2 轮 200 题……第 9 轮 900 题，第 10 轮把整档做完；每轮都把前面做过的重做一遍。</li>
           <li><b>以前做过一部分</b>展开上面的「手动设置进度」，填第几轮和已做到第几题，题号照电脑版抄。</li>
-          <li><b>每天 5–15 分钟</b>到点或做够就点「返回」，进度自动保存。</li>
-          <li><b>做错了</b>点「哪里想错了」看正解，这题不计入完成，可以重来。</li>
-          <li><b>换设备</b>「备份 · 换设备」生成二维码，新设备扫一下；导入会覆盖那台设备原来的进度。</li>
+          <li><b>每天 5–15 分钟</b>完成后点「完成」，进度自动保存。点「奖章」查看收集进度，在「成长」查看练习记录和补卡。</li>
+          <li><b>做错了</b>点「看答案」查看正解，这题不计入完成，可以重来。</li>
+          <li><b>换设备</b>「我的」→「备份 · 换设备」→「导出学习记录」。用新设备导入文件可保留奖章及作答顺序，导入前请核对档案。</li>
         </ol>
 
         <div class="hw-ladder">
@@ -192,22 +246,10 @@
       </div>
     </details>
   </div>
+  </section></main>
 </div>
-
-<dialog id="topicDialog" aria-labelledby="topicTitle">
-  <div class="top"><strong id="topicTitle">学习分析</strong><button class="chip" id="topicClose">关闭</button></div>
-  <div class="row">
-    <span class="seg"><button id="bySkill" class="on">知识点</button><button id="byType">题型</button></span>
-    <span class="seg"><button id="weekView">7 天</button><button id="monthView" class="on">30 天</button></span>
-  </div>
-  <div id="topicSummary" aria-live="polite"></div>
-  <div id="topicTable"></div>
-  <details class="fold">
-    <summary>这些数字怎么算？</summary>
-    <div class="hint">按题号统计所选时段内每道题首次正式作答，整题走错过就算出错。到期再错率按到期复习次数计算。掌握进度显示本档错题当前已掌握数和收录数。分母为零时显示横线。</div>
-    <div class="hint">一道题可涉及多个知识点，总数只算一次。标签表示所有正解都涉及的内容，不能直接认定为孩子出错的原因。未确认的标签不参与比较。详细记录自本版启用起保存在本机，保留最近 90 天。</div>
-  </details>
-</dialog>
+<dialog id="badgeDetail"><button class="chip dismiss">关闭</button><div id="badgeText"></div></dialog>
+<dialog id="prize"><div id="prizeText"></div><button id="prizeOK" class="btn">完成</button></dialog>
 <dialog id="reviewDialog" aria-labelledby="reviewTitle">
   <div class="top"><strong id="reviewTitle"></strong><button class="chip" id="reviewClose">关闭</button></div>
   <div id="reviewGoal"></div>
@@ -245,6 +287,8 @@
       <b id="endMaskMain">时间到</b><span id="endMaskSub">做完手上这题就收工</span>
     </div>
   </div>
+  <div id="speech"><i class="panda" id="coach"></i><div class="bubble"><span id="question"></span><button id="listen" aria-label="朗读题目">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M3 11h6l8-7v24l-8-7H3z"/><path stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none" d="M21 10q5 6 0 12M25 5q9 11 0 22"/></svg></button></div></div>
   <div class="fb" id="fb">点黑子落子</div>
   <div class="types hide" id="types">
     <div class="typesThink">没数清气？没看出眼？还是顺序反了？</div>
@@ -260,7 +304,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.3</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.16</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->
@@ -277,7 +321,10 @@
 <script src="vendor/qrcode.js"></script>
 <script src="data.js"></script>
 <script src="sounds.js"></script>
+<script src="medals.js"></script>
 <script src="app.js"></script>
+<script src="narration.js"></script>
+<script src="kids.js"></script>
 <!--PWA-SCRIPT-->
 <script>
 /* 三件事：iOS 引导加到主屏幕、注册离线缓存、发现新版本时给一条提示 */
