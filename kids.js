@@ -53,7 +53,11 @@ window.Kids=(()=>{
     if(n===1)errorView(false);
     if(n===2)wall();
     if(n===3)stats();
-    if(to)$(to).scrollIntoView();else window.scrollTo(0,0);
+    if(to)$(to).scrollIntoView();
+    else{
+      $('pages').scrollTop=0;
+      window.scrollTo(0,0);
+    }
   }
   document.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>tab(+el.dataset.tab,el.dataset.to));
   document.querySelectorAll('.dismiss').forEach(el=>el.onclick=()=>el.closest('dialog').close());

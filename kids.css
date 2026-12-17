@@ -141,9 +141,11 @@ dialog::backdrop{background:#0d293c69;backdrop-filter:blur(4px)}
  #week,.task{padding:20px}
 }
 @media(min-width:860px) and (orientation:landscape){
- #home{display:grid;grid-template-columns:clamp(104px,10vw,144px) minmax(0,1fr)}
- #pages{padding-bottom:0}
- #rail{position:sticky;top:0;align-self:start;flex-direction:column;justify-content:space-evenly;border-radius:0;padding:20px 0;height:100vh;height:100dvh;box-shadow:4px 0 24px #1233}
+ /* Keep the rail outside the scroll area, including during iPad overscroll. */
+ #home{display:grid;grid-template-columns:clamp(104px,10vw,144px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+   min-height:0;height:calc(100vh - env(safe-area-inset-top,0px) - var(--safe));height:calc(100dvh - env(safe-area-inset-top,0px) - var(--safe))}
+ #pages{padding-bottom:0;overflow-y:auto;overscroll-behavior-y:contain}
+ #rail{position:relative;flex-direction:column;justify-content:space-evenly;border-radius:0;padding:20px 0;min-height:0;box-shadow:4px 0 24px #1233}
  #rail button{font-size:19px;min-width:84px;padding:10px}
  #rail svg{width:46px;height:46px}
  #training{max-width:none}

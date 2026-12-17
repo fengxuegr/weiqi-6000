@@ -2,12 +2,12 @@
  *
  * 目标：装到主屏幕之后，断网也能做题。
  * 策略：安装时复用校验通过的缓存，下载新增或变化的文件→ 之后 cache-first。
- * 更新：build.py 会把 v1.0.17+29b065e65dd3 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
+ * 更新：build.py 会把 v1.0.18+e0c6047c8a93 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
  *
  * 注意：Service Worker 只在 https 或 localhost 下生效。
  * 用局域网 http://192.168.x.x 打开时不会注册，属于预期行为。
  */
-const V = "v1.0.17+29b065e65dd3";
+const V = "v1.0.18+e0c6047c8a93";
 const CACHE = "panda-kids-" + V;
 const ASSETS = [
   "./",
@@ -37,7 +37,7 @@ const CRITICAL = [
   "./vendor/jsqr.js"
 ];
 
-const DIGESTS = {"./index.html":"013c909ec8566099b75e859f84cec2ac81aef3bf8878af2bda7b391fdfc2da95","./style.css":"2302799fceeb2c074383d63cb7f0a8f7fdeb35dd89401c8010881a25a7691989","./data.js":"b8ee064e74a0a986c66803dec2688ab30fb22294b0c5e9e940159784e8d2abfc","./app.js":"a3e27274d50c6a87161c5be7a512d18bc5b2a98f07616f2b51d82963b47c9aaa","./sounds.js":"a05b4155d21782b4b9cfcfb5f7586ffbc9fef48f712880a09bb3b5f4354ec8af","./vendor/jsqr.js":"bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859","./vendor/qrcode.js":"18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780","./round900.woff2":"ac3204e63503100f48928dea44b5280f8d885f9a05bbd2df53c6b857cec4ecb0","./round650.woff2":"4773bf65386f1cb0237d2b92a4e5d50725dbd1055ca683f3001dca67409ff8c8","./narration.js":"4f62c60a38969b93408d07cca9a87a6ab04e9a1a0882605094c86c991708fc41","./kids.js":"fe67d606652c109267bd7879ec360e984fcf27ebb5f181e89ce3663a5675969d","./medals.js":"c25edcd6d670e87fe1160033c453cde8daa3ec7de4f180de0fecf079e696cb76","./kids.css":"8e7f00c774b07dce06f16a8a9e8303ee43b3f43bc2801c7738f7a90fb2430e5f","./hero.png":"7c9a0ce7ae9d58b1eea89785579e1b9acb5a0ce49a11d71e48c24c60a754e1af","./panda.png":"6fd2e012999ba977b1651dcef33201e21842a2986efa21260d2544ac1ff288e9","./manifest.webmanifest":"e3f9ff06d9285cc78da8a0e03f7b3be963217206cbb4ad9d97ed6910ea37912a","./icon-192.png":"8786c729fc0e09ccf0f2ec771f08219f5458071e5b00b8c9c4d30509b2344daa","./icon-512.png":"3982482f381a55b69bce4185fe7e2212d27f383729dd6f091eabf531d16d961e","./apple-touch-icon.png":"9f6b4a67225fbbc74ce93e29e0fd3053aeea3aba89cd344d1bd4acf4cbc6a1e5"};
+const DIGESTS = {"./index.html":"40ad113724870055153887cdae97b60cb8df38f02490e8032b8243a0bcf593cd","./style.css":"2302799fceeb2c074383d63cb7f0a8f7fdeb35dd89401c8010881a25a7691989","./data.js":"b8ee064e74a0a986c66803dec2688ab30fb22294b0c5e9e940159784e8d2abfc","./app.js":"a3e27274d50c6a87161c5be7a512d18bc5b2a98f07616f2b51d82963b47c9aaa","./sounds.js":"a05b4155d21782b4b9cfcfb5f7586ffbc9fef48f712880a09bb3b5f4354ec8af","./vendor/jsqr.js":"bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859","./vendor/qrcode.js":"18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780","./round900.woff2":"ac3204e63503100f48928dea44b5280f8d885f9a05bbd2df53c6b857cec4ecb0","./round650.woff2":"4773bf65386f1cb0237d2b92a4e5d50725dbd1055ca683f3001dca67409ff8c8","./narration.js":"4f62c60a38969b93408d07cca9a87a6ab04e9a1a0882605094c86c991708fc41","./kids.js":"5e2b1320cc8e79b4784433e3d2e29f17301599083c9212dacd9618de886bac0d","./medals.js":"c25edcd6d670e87fe1160033c453cde8daa3ec7de4f180de0fecf079e696cb76","./kids.css":"63fc6a63a9c4edf97fec23eee58e7e82b9a24d7fbe3214d903729477a4a68636","./hero.png":"7c9a0ce7ae9d58b1eea89785579e1b9acb5a0ce49a11d71e48c24c60a754e1af","./panda.png":"6fd2e012999ba977b1651dcef33201e21842a2986efa21260d2544ac1ff288e9","./manifest.webmanifest":"e3f9ff06d9285cc78da8a0e03f7b3be963217206cbb4ad9d97ed6910ea37912a","./icon-192.png":"8786c729fc0e09ccf0f2ec771f08219f5458071e5b00b8c9c4d30509b2344daa","./icon-512.png":"3982482f381a55b69bce4185fe7e2212d27f383729dd6f091eabf531d16d961e","./apple-touch-icon.png":"9f6b4a67225fbbc74ce93e29e0fd3053aeea3aba89cd344d1bd4acf4cbc6a1e5"};
 async function cachedAsset(path){
   if(!DIGESTS[path] || !self.crypto?.subtle)return null;
   try{
