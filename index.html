@@ -304,7 +304,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.16</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.17</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->
@@ -385,55 +385,94 @@
     if (asked) location.reload();
   });
 
-  // 手动「检查更新」：不依赖浏览器的自动检查节奏，点一下立刻问服务器
-  var chkBtn = document.getElementById("checkUpdate");
-  if (chkBtn) {
-    var chkBusy = false;
-    chkBtn.onclick = function () {
-      if (chkBusy) return;
-      chkBusy = true;
-      var old = chkBtn.textContent;
-      chkBtn.textContent = "检查中…";
-      navigator.serviceWorker.getRegistration().then(function (reg) {
-        if (!reg) { chkBtn.textContent = "暂不可用"; chkBusy = false; return; }
-        return reg.update().then(function () {
-          setTimeout(function () {
-            if (reg.waiting && navigator.serviceWorker.controller) {
-              snoozeUntil = 0;              // 手动检查＝明确想看，别再压着
-              showUpdate(reg);
-              chkBtn.textContent = "发现新版本";
-            } else {
-              chkBtn.textContent = "已是最新";
-            }
-            setTimeout(function () { chkBtn.textContent = old; chkBusy = false; }, 2200);
-          }, 1500);
-        }).catch(function () {
-          chkBtn.textContent = "检查失败";
-          setTimeout(function () { chkBtn.textContent = old; chkBusy = false; }, 2200);
-        });
-      }).catch(function () {
-        chkBtn.textContent = "检查失败";
-        chkBusy = false;
-      });
-    };
+  var chkBtn=document.getElementById("checkUpdate");
+  var checking=false, checkTimer, resetTimer, checkId=0;
+  var watched=new WeakSet();
+  function finishCheck(label){
+    if(!checking)return;
+    checking=false;
+    clearTimeout(checkTimer);
+    chkBtn.disabled=false;
+    chkBtn.textContent=label;
+    resetTimer=setTimeout(function(){chkBtn.textContent="检查更新"},5000);
   }
-
-  window.addEventListener("load", function () {
-    navigator.serviceWorker.register("sw.js").then(function (reg) {
-      if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg);
-      reg.addEventListener("updatefound", function () {
-        var nw = reg.installing;
-        if (!nw) return;
-        nw.addEventListener("statechange", function () {
-          if (nw.state === "installed" && navigator.serviceWorker.controller) showUpdate(reg);
-        });
+  function setPhase(label,limit,timeout){
+    if(!checking)return;
+    clearTimeout(checkTimer);
+    chkBtn.textContent=label;
+    checkTimer=setTimeout(function(){finishCheck(timeout)},limit);
+  }
+  function readyUpdate(reg){
+    if(!reg.waiting)return false;
+    finishCheck("新版本已就绪");
+    showUpdate(reg);
+    return true;
+  }
+  function observeInstall(reg){
+    var worker=reg.installing;
+    if(!worker)return false;
+    setPhase("正在下载更新…",60000,"下载较慢，请稍后重试");
+    if(!watched.has(worker)){
+      watched.add(worker);
+      worker.addEventListener("statechange",function(){
+        if(worker.state==="installed" && navigator.serviceWorker.controller){
+          readyUpdate(reg);
+        }else if(worker.state==="redundant" && !reg.installing && !reg.waiting){
+          finishCheck("下载失败，点此重试");
+        }else if(worker.state==="activated"){
+          finishCheck("安装完成");
+        }
       });
-      document.addEventListener("visibilitychange", function () {
-        if (document.visibilityState !== "visible") return;
-        if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg);
-        reg.update().catch(function () {});
+    }
+    return true;
+  }
+  function observeRegistration(reg){
+    if(!watched.has(reg)){
+      watched.add(reg);
+      reg.addEventListener("updatefound",function(){observeInstall(reg)});
+    }
+    return readyUpdate(reg) || observeInstall(reg);
+  }
+  // 检查脚本成功不代表离线资源已经装好。下载期间由 worker 的实际状态收尾。
+  chkBtn.setAttribute("aria-live","polite");
+  chkBtn.onclick=async function(){
+    if(checking)return;
+    clearTimeout(resetTimer);
+    snoozeUntil=0;
+    checking=true;
+    chkBtn.disabled=true;
+    var id=++checkId;
+    function current(){return checking && id===checkId}
+    setPhase("检查中…",15000,"检查超时，点此重试");
+    try{
+      var reg=await navigator.serviceWorker.getRegistration();
+      if(!current())return;
+      if(!reg){finishCheck("暂不可用，请重新打开");return}
+      if(observeRegistration(reg))return;
+      if(!navigator.onLine){finishCheck("网络未连接");return}
+      await reg.update();
+      if(!current() || observeRegistration(reg))return;
+      // 旧客户端或 CDN 可能仍指向旧脚本。明确比对线上版本，无法确认就允许重试。
+      var reply=await fetch("./sw.js?dev=version&t="+Date.now(),{cache:"no-store"});
+      if(!reply.ok)throw new Error("版本检查失败");
+      var match=(await reply.text()).match(/const V = "(v[0-9.]+)\+/);
+      if(!current() || observeRegistration(reg))return;
+      if(!match)throw new Error("版本号未知");
+      finishCheck(match[1]===document.querySelector(".ver").textContent.trim() ?
+        "已是最新" : "版本不同，请稍后重试");
+    }catch(_){
+      if(current() && !(reg && observeRegistration(reg)))
+        finishCheck(navigator.onLine?"检查失败，点此重试":"网络未连接");
+    }
+  };
+  window.addEventListener("load",function(){
+    navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(reg){
+      observeRegistration(reg);
+      document.addEventListener("visibilitychange",function(){
+        if(document.visibilityState==="visible" && !observeRegistration(reg) && !checking)
+          reg.update().catch(function(){});
       });
-    }).catch(function () {});
+    }).catch(function(){finishCheck("暂不可用，请重新打开")});
   });
 })();
 </script>

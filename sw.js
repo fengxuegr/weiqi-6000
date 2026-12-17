@@ -1,13 +1,13 @@
 /* 围棋级位测试6000题 · Service Worker
  *
  * 目标：装到主屏幕之后，断网也能做题。
- * 策略：安装时全量预缓存（整包约 8 MB，一次拉完）→ 之后 cache-first。
- * 更新：build.py 会把 v1.0.16+1fe354d55cad 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
+ * 策略：安装时复用校验通过的缓存，下载新增或变化的文件→ 之后 cache-first。
+ * 更新：build.py 会把 v1.0.17+29b065e65dd3 换成版本号和内容哈希，版本一变就换新缓存、删旧缓存。
  *
  * 注意：Service Worker 只在 https 或 localhost 下生效。
  * 用局域网 http://192.168.x.x 打开时不会注册，属于预期行为。
  */
-const V = "v1.0.16+1fe354d55cad";
+const V = "v1.0.17+29b065e65dd3";
 const CACHE = "panda-kids-" + V;
 const ASSETS = [
   "./",
@@ -37,24 +37,41 @@ const CRITICAL = [
   "./vendor/jsqr.js"
 ];
 
-self.addEventListener("install", (e) => {
-  // 注意：这里故意不调用 skipWaiting()。
-  // 新版本先进入"等待"状态，由页面显示「有新版本」提示，
-  // 用户点了才通过 message 通知这里跳过等待、立即接管。
-  // 如果用户一直不点，等 App 被关掉、没有客户端时它也会自动接管。
-  e.waitUntil(
-    caches.open(CACHE).then(async (c) => {
-      // 关键资源用 Promise.all：任一失败 → install 失败 → 旧版本继续顶着，不会静默降级
-      await Promise.all(
-        CRITICAL.map((a) => c.add(new Request(a, { cache: "reload" })))
-      );
-      // 非关键资源允许失败，但也不再把失败全吞掉不记录
-      await Promise.allSettled(
-        ASSETS.filter((a) => !CRITICAL.includes(a))
-              .map((a) => c.add(new Request(a, { cache: "reload" })))
-      );
-    })
-  );
+const DIGESTS = {"./index.html":"013c909ec8566099b75e859f84cec2ac81aef3bf8878af2bda7b391fdfc2da95","./style.css":"2302799fceeb2c074383d63cb7f0a8f7fdeb35dd89401c8010881a25a7691989","./data.js":"b8ee064e74a0a986c66803dec2688ab30fb22294b0c5e9e940159784e8d2abfc","./app.js":"a3e27274d50c6a87161c5be7a512d18bc5b2a98f07616f2b51d82963b47c9aaa","./sounds.js":"a05b4155d21782b4b9cfcfb5f7586ffbc9fef48f712880a09bb3b5f4354ec8af","./vendor/jsqr.js":"bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859","./vendor/qrcode.js":"18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780","./round900.woff2":"ac3204e63503100f48928dea44b5280f8d885f9a05bbd2df53c6b857cec4ecb0","./round650.woff2":"4773bf65386f1cb0237d2b92a4e5d50725dbd1055ca683f3001dca67409ff8c8","./narration.js":"4f62c60a38969b93408d07cca9a87a6ab04e9a1a0882605094c86c991708fc41","./kids.js":"fe67d606652c109267bd7879ec360e984fcf27ebb5f181e89ce3663a5675969d","./medals.js":"c25edcd6d670e87fe1160033c453cde8daa3ec7de4f180de0fecf079e696cb76","./kids.css":"8e7f00c774b07dce06f16a8a9e8303ee43b3f43bc2801c7738f7a90fb2430e5f","./hero.png":"7c9a0ce7ae9d58b1eea89785579e1b9acb5a0ce49a11d71e48c24c60a754e1af","./panda.png":"6fd2e012999ba977b1651dcef33201e21842a2986efa21260d2544ac1ff288e9","./manifest.webmanifest":"e3f9ff06d9285cc78da8a0e03f7b3be963217206cbb4ad9d97ed6910ea37912a","./icon-192.png":"8786c729fc0e09ccf0f2ec771f08219f5458071e5b00b8c9c4d30509b2344daa","./icon-512.png":"3982482f381a55b69bce4185fe7e2212d27f383729dd6f091eabf531d16d961e","./apple-touch-icon.png":"9f6b4a67225fbbc74ce93e29e0fd3053aeea3aba89cd344d1bd4acf4cbc6a1e5"};
+async function cachedAsset(path){
+  if(!DIGESTS[path] || !self.crypto?.subtle)return null;
+  try{
+    const hit=await caches.match(path);
+    if(!hit || !hit.ok)return null;
+    const digest=await crypto.subtle.digest("SHA-256",await hit.clone().arrayBuffer());
+    const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+    if(hex===DIGESTS[path])return hit;
+  }catch(_){ /* 缓存损坏或无法读取时走网络 */ }
+  return null;
+}
+async function storeAsset(cache,path){
+  const hit=await cachedAsset(path);
+  if(hit)return cache.put(path,hit);
+  const abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),45000);
+  try{
+    const response=await fetch(path,{cache:"reload",signal:abort.signal});
+    if(!response.ok)throw new Error("下载失败 "+path);
+    if(path==="./index.html" && DIGESTS[path] &&
+       !(await response.clone().text()).includes('class="ver">'+V.split("+")[0]+'<'))
+      throw new Error("页面和缓存版本不一致");
+    await cache.put(path,response);
+  }finally{clearTimeout(timer)}
+}
+self.addEventListener("install", e=>{
+  // 未完整安装时保留旧版。等待用户确认后再接管，不中断正在进行的练习。
+  e.waitUntil((async()=>{
+    const cache=await caches.open(CACHE);
+    await Promise.all(CRITICAL.map(path=>storeAsset(cache,path)));
+    await cache.put("./",await cache.match("./index.html"));
+    await Promise.allSettled(ASSETS.filter(a=>a!=="./" && !CRITICAL.includes(a))
+      .map(path=>storeAsset(cache,path)));
+  })());
 });
 
 self.addEventListener("message", (e) => {
