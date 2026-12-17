@@ -2023,13 +2023,15 @@ function renderWrong(archive=false, expanded=false){
   archive = !pending.length || (archive && !!done.length);
   const list = archive ? done : pending;
   const batch = archive ? done : ready.length ? ready : pending;
-  const label = archive ? "重练已掌握" : ready.length ? "重练这" : "提前练";
-  let html = '<div class="wact"><button id="wPending" class="chip' + (archive?'':' on') +
-    '" ' + (pending.length?'':'disabled') + '>待复习 ' + pending.length +
-    '</button><button id="wDone" class="chip' + (archive?' on':'') +
-    '" ' + (done.length?'':'disabled') + '>已掌握 ' + done.length + '</button></div>';
-  html += '<button class="wbatch" id="practiceWrong">' + label + ' ' + batch.length + ' 道' +
-    (!archive && ready.length && ready.length<pending.length ? '（今日到期）' : '') + '</button>';
+  const label = archive ? "重练已掌握的 "+batch.length+" 道题" :
+    ready.length ? "开始复习 · 到期 "+batch.length+" 道" : "提前练 "+batch.length+" 道";
+  let html = '<button class="wbatch" id="practiceWrong"><span aria-hidden="true">▶</span> '+label+'</button>';
+  function listToggle(id,text,count,active){
+    return '<button id="'+id+'" class="'+(active?'on':'')+'" aria-controls="wrongRows" aria-expanded="'+active+'" '+
+      (count?'':'disabled')+'>'+text+' '+count+'</button>';
+  }
+  html+='<div class="wact">'+listToggle("wPending","待复习",pending.length,!archive)+
+    listToggle("wDone","已掌握",done.length,archive)+'</div><div id="wrongRows">';
   html += '<div class="wlist' + (expanded?' open':'') + '" id="wlist">';
   for(const i of list){
     const rec = reviewOf(lv,i);
@@ -2043,10 +2045,20 @@ function renderWrong(archive=false, expanded=false){
   html += '</div>';
   const moreLabel = '展开全部 ' + list.length + ' 道';
   if(list.length>5) html += '<button class="wmore" id="wmore">' + (expanded?'收起':moreLabel) + '</button>';
-  html += '<button class="wmore" id="clearWrong">清空本档错题记录</button>';
+  html += '<button class="wmore" id="clearWrong">清空本档错题记录</button></div>';
   box.innerHTML = html;
-  document.getElementById("wPending").onclick = ()=>renderWrong(false);
-  document.getElementById("wDone").onclick = ()=>renderWrong(true);
+  function selectList(next,id){
+    if(next!==archive){
+      renderWrong(next);
+      document.getElementById(id).focus({preventScroll:true});
+      return;
+    }
+    const rows=document.getElementById("wrongRows");
+    rows.hidden=!rows.hidden;
+    document.getElementById(id).setAttribute("aria-expanded",String(!rows.hidden));
+  }
+  document.getElementById("wPending").onclick = ()=>selectList(false,"wPending");
+  document.getElementById("wDone").onclick = ()=>selectList(true,"wDone");
   if(list.length>5){
     const more = document.getElementById("wmore");
     more.onclick = ()=>{

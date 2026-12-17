@@ -381,3 +381,13 @@ dialog::backdrop{background:#0d293c69;backdrop-filter:blur(4px)}
 #studyPanel .teacherReport summary{font:650 clamp(15px,2.3vw,18px) var(--child);color:#006657;padding-inline:2px}
 .reportText{white-space:pre-line;line-height:1.8;font-size:15px;color:var(--ink-2);user-select:text;-webkit-user-select:text}
 .teacherReport button{margin:10px 10px 12px 0;min-height:44px}
+
+/* 开练和列表分开。重复点选中的分类可以收起或展开题目。 */
+#errors .wrongList{border:0;margin-top:16px}
+#practiceWrong{border-radius:16px;background:var(--brand);color:#fff;min-height:54px;font:900 clamp(18px,2.6vw,21px) var(--child);box-shadow:inset 0 -3px #006d60}
+#practiceWrong span{font:16px system-ui,sans-serif;vertical-align:1px;margin-right:4px}
+#wrongList .wact{margin-top:10px;padding:0;background:transparent;gap:0;border:0;border-bottom:1px solid var(--track)}
+#wrongList .wact button{flex:1;padding:10px 0;min-height:48px;border:none;background:none;color:var(--ink-2);font:650 16px var(--child)}
+#wrongList .wact button.on{color:var(--brand-strong);box-shadow:inset 0 -3px var(--brand)}
+.wact button:enabled:after{content:"";display:inline-block;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-3px) rotate(45deg);margin-left:9px}
+.wact button[aria-expanded=true]:after{transform:translateY(1px) rotate(225deg)}
