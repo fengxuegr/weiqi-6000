@@ -151,11 +151,11 @@ window.Kids=(()=>{
     });
   }
   function stats(){
-    const a=S.medals.results.filter(x=>((Math.abs(x)-1)>>10)===S.lv);
+    const day=S.today?.d===today()?S.today:null;
     $('growthLevel').textContent=DATA[S.lv].lb+' ﹀';
     const rate=(ok,total)=>'<b>'+fraction(ok,total)+'</b><small>'+(total?ok+' / '+total+' 题':'暂无记录')+'</small>';
     const first=firstStat(S.lv);
-    $('cleanRate').innerHTML=rate(a.filter(x=>x>0).length,a.length);
+    $('ptodayfirst').innerHTML=rate(day?.fo||0,day?.fa||0);
     $('pfirst').innerHTML=rate(first?.okN,first?.allN);
     const work=Object.values(makeupWork());
     const count=Object.values(S.history||{}).reduce((s,n)=>s+(+n||0),0)+work.reduce((s,r)=>s+r.n,0);

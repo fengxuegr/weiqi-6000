@@ -67,10 +67,10 @@
   <section id="growth" class="page hide"><h1>成长记录<button class="chip" id="growthLevel">换级别</button></h1>
     <div id="stats" class="card">
       <div class="rates">
-        <div>新题一次做对率<div id="cleanRate"></div></div>
+        <div>今日首答正确率<div id="ptodayfirst"></div></div>
         <div>本级首答正确率<div id="pfirst"></div></div>
       </div>
-      <div class="rateHint">一次做对要独立走完整题，首答只看第一手。旧版没有整题记录的题目不计入一次做对率。</div>
+      <div class="rateHint">首答只看第一手。今日统计所有级别，重练也算。本级只统计每道题第一次做的结果。</div>
       <div class="totals"><span>各级累计练习 <b id="totalCount"></b></span><span>已记录时长 <b id="totalTime"></b></span></div>
     </div>
   </section>
@@ -106,7 +106,6 @@
           <span><button class="resetBtn" id="resetToday">重置今天</button></span></div>
         <div class="hint" id="ptarget">5–15 均可</div>
         <div id="makeupToday" class="hint hide"></div>
-        <div class="row"><span>今日首答正确率</span><span id="ptodayfirst">—</span></div>
       </div>
     </div>
     <div class="roundDone hide" id="roundDone">
@@ -304,7 +303,7 @@
   </div>
 </div>
 
-<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.19</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
+<div class="foot">数据来自本机题库文件，仅供自家教学练习使用 · <span class="ver">v1.0.20</span><br><button class="chk" id="checkUpdate">检查更新</button></div>
 </div>
 
 <!--PWA-UPDATE-->
