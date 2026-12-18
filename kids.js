@@ -182,7 +182,7 @@ window.Kids=(()=>{
       $(id).classList.toggle('on',on);$(id).setAttribute('aria-pressed',String(on));
     }
     $('voiceHint').textContent=system()?'使用设备普通话语音，部分声音需要联网。':'熊猫老师使用离线女声。';
-    $('voiceHint').textContent+='自动读题只在首题说「黑先」，点喇叭可听完整题目。';
+    $('voiceHint').textContent+='点喇叭可以重听题目。';
   }
   function setSpeaking(on){
     playing=on;
@@ -195,20 +195,18 @@ window.Kids=(()=>{
     if(utterance){utterance=null;synth?.cancel()}
     setSpeaking(false);
   }
-  let firstQuestion=true;
-  function read(preview=false,brief=false){
+  function read(preview=false){
     silence();
     if(!preview&&(!cur||paused||timeUp||answered))return;
-    const type=preview?'黑先最佳著手':cur.t.split('：').pop().replace('，死活问题，','');
-    const key=brief?type+'短':type;
-    const text=phrases[type]?(brief?'':'黑先，')+phrases[type]:cur?.t;
+    const key=preview?'黑先最佳著手':cur.t.split('：').pop().replace('，死活问题，','');
+    const text=phrases[key]||key.replace(/^黑先[，：]?/,'');
     const token=reading;
     const end=()=>{if(reading===token){utterance=null;setSpeaking(false)}};
     const fallback=()=>{
       if(reading!==token)return;
       if(!voice||!window.SpeechSynthesisUtterance){end();return}
-      const u=utterance=new SpeechSynthesisUtterance(text||'黑先');
-      u.lang=voice.lang;u.voice=voice;u.rate=.95;u.volume=loudness();
+      const u=utterance=new SpeechSynthesisUtterance(text);
+      u.lang=voice.lang;u.voice=voice;u.rate=.85;u.volume=loudness();
       u.onend=end;u.onerror=end;
       try{synth.speak(u)}catch{end()}
     };
@@ -254,8 +252,7 @@ window.Kids=(()=>{
     $('question').title=cur.t;
     $('listen').disabled=!voice&&typeof GO_VOICE==='undefined';
     playMeter();
-    if(S.readAloud)read(false,!firstQuestion);
-    firstQuestion=false;
+    if(S.readAloud)read();
   }
   function feedback(){
     $('fb').classList.toggle('repeat',!!cur&&$('fb').textContent===cur.t);
@@ -272,7 +269,6 @@ window.Kids=(()=>{
   $('play').querySelector('.top').insertAdjacentHTML('beforeend','<div class="bar" id="timeLine"><i id="timeFill"></i></div>');
   new MutationObserver(playMeter).observe($('clock'),{childList:true});
   function begin(extra=false){
-    firstQuestion=extra || sessN===0;
     if(!extra)seconds=0;
     timerGoal=extra?300000:Math.max(remaining,S.dailyMin*60000);shown=false;
     if($('prize').open)$('prize').close();
